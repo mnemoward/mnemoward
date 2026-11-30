@@ -1,0 +1,848 @@
+maude tool: 'maude'
+ checking version: 3.5.1. OK.
+ checking installation: OK.
+[Theory Readmark_Gate] Theory loaded
+[Theory Readmark_Gate] Theory translated
+[Theory Readmark_Gate] Derivation checks started
+[Theory Readmark_Gate] Derivation checks ended
+[Theory Readmark_Gate] Theory closed
+[Saturating Sources] Step 1 (Max 5)
+[Saturating Sources] Done
+theory Readmark_Gate
+
+begin
+
+// Function signature and definition of the equational theory E
+
+functions: adec/2, aenc/2, fst/1, h/1, pair/2, pk/1, sign/2, snd/1,
+           true/0, verify/3
+equations:
+    adec(aenc(x.1, pk(x.2)), x.2) = x.1,
+    fst(<x.1, x.2>) = x.1,
+    snd(<x.1, x.2>) = x.2,
+    verify(sign(x.1, x.2), x.1, pk(x.2)) = true
+
+restriction eq:
+  "∀ x y #i. (Eq( x, y ) @ #i) ⇒ (x = y)"
+  // safety formula
+
+  /*
+  expanded formula:
+  "∀ x y #i. (Eq( x, y ) @ #i) ⇒ (x = y)"
+  */
+
+restriction neq:
+  "∀ x #i. (Neq( x, x ) @ #i) ⇒ (⊥)"
+  // safety formula
+
+  /*
+  expanded formula:
+  "∀ x #i. (Neq( x, x ) @ #i) ⇒ (⊥)"
+  */
+
+restriction once:
+  "∀ x #i #j. ((Once( x ) @ #i) ∧ (Once( x ) @ #j)) ⇒ (#i = #j)"
+  // safety formula
+
+  /*
+  expanded formula:
+  "∀ x #i #j. ((Once( x ) @ #i) ∧ (Once( x ) @ #j)) ⇒ (#i = #j)"
+  */
+
+restriction punctured:
+  "∀ id #u #f. ((Use( id ) @ #u) ∧ (Forgot( id ) @ #f)) ⇒ (#u < #f)"
+  // safety formula
+
+  /*
+  expanded formula:
+  "∀ id #u #f. ((Use( id ) @ #u) ∧ (Forgot( id ) @ #f)) ⇒ (#u < #f)"
+  */
+
+rule (modulo E) Register_Witness:
+   [ Fr( ~sk ) ]
+  --[ Once( <'W', $W> ), WitnessKey( $W, ~sk ) ]->
+   [ !WLtk( $W, ~sk ), !WPk( $W, pk(~sk) ), Out( pk(~sk) ) ]
+
+  /* has exactly the trivial AC variant */
+
+rule (modulo E) Register_Agent:
+   [ Fr( ~sk ) ]
+  --[ Once( <'A', $A> ), AgentKey( $A, ~sk ) ]->
+   [ !ALtk( $A, ~sk ), !APk( $A, pk(~sk) ), Out( pk(~sk) ) ]
+
+  /* has exactly the trivial AC variant */
+
+rule (modulo E) Owner_NewRecord:
+   [ Fr( ~id ), Fr( ~k ) ]
+  --[ Record( ~id, ~k ) ]->
+   [ !Owner( ~id, ~k ), Out( ~id ), !GateKey( ~id, ~k ) ]
+
+  /* has exactly the trivial AC variant */
+
+rule (modulo E) Reveal_Owner:
+   [ !Owner( id, k ) ] --[ RevOwner( ) ]-> [ Out( k ) ]
+
+  /* has exactly the trivial AC variant */
+
+rule (modulo E) Reveal_Witness:
+   [ !WLtk( W, sk ) ] --[ RevW( W ) ]-> [ Out( sk ) ]
+
+  /* has exactly the trivial AC variant */
+
+rule (modulo E) Reveal_Agent:
+   [ !ALtk( A, sk ) ] --[ RevA( A ) ]-> [ Out( sk ) ]
+
+  /* has exactly the trivial AC variant */
+
+rule (modulo E) Reveal_Gate:
+   [ !GateKey( id, k ) ] --[ RevGate( ), Use( id ) ]-> [ Out( k ) ]
+
+  /* has exactly the trivial AC variant */
+
+rule (modulo E) Agent_Request:
+   [ !ALtk( $A, sk ), In( id ), Fr( ~n ) ]
+  --[ Requested( $A, id, ~n ) ]->
+   [
+   AgentWait( $A, sk, id, ~n ),
+   Out( <<'read', $A, id, ~n>, sign(<'read', $A, id, ~n>, sk)> )
+   ]
+
+  /* has exactly the trivial AC variant */
+
+rule (modulo E) Witness_Cosign:
+   [ !WLtk( W, sk ), In( e ) ]
+  --[ WSaw( W, e ) ]->
+   [ !Seen( W, e ), Out( sign(<'cosig', e>, sk) ) ]
+
+  /* has exactly the trivial AC variant */
+
+rule (modulo E) Auditor:
+   [ !Seen( W, e ) ] --[ OwnerSees( e ) ]-> [ ]
+
+  /* has exactly the trivial AC variant */
+
+rule (modulo E) Gate_Release:
+   [
+   !GateKey( id, k ), !APk( A, pkA ), !WPk( W1, pk1 ), !WPk( W2, pk2 ),
+   In( <<'read', A, id, n>, sig, c1, c2> )
+   ]
+  --[
+  Neq( W1, W2 ), Eq( verify(sig, <'read', A, id, n>, pkA), true ),
+  Eq( verify(c1, <'cosig', h(<<'read', A, id, n>, sig>)>, pk1), true ),
+  Eq( verify(c2, <'cosig', h(<<'read', A, id, n>, sig>)>, pk2), true ),
+  GRelease( A, id, h(<<'read', A, id, n>, sig>) ), Use( id )
+  ]->
+   [ Out( aenc(<'dk', id, k>, pkA) ) ]
+
+  /*
+  rule (modulo AC) Gate_Release:
+     [
+     !GateKey( id, k ), !APk( A, pkA ), !WPk( W1, pk1 ), !WPk( W2, pk2 ),
+     In( <<'read', A, id, n>, sig, c1, c2> )
+     ]
+    --[
+    Neq( W1, W2 ), Eq( z, true ), Eq( z.1, true ), Eq( z.2, true ),
+    GRelease( A, id, h(<<'read', A, id, n>, sig>) ), Use( id )
+    ]->
+     [ Out( aenc(<'dk', id, k>, pkA) ) ]
+    variants (modulo AC)
+    1. A     = A.30
+       c1    = c1.33
+       c2    = c2.34
+       id    = id.35
+       n     = n.37
+       pk1   = pk1.38
+       pk2   = pk2.39
+       pkA   = pkA.40
+       sig   = sig.41
+       z     = verify(sig.41, <'read', A.30, id.35, n.37>, pkA.40)
+       z.1   = verify(c1.33,
+                      <'cosig', h(<<'read', A.30, id.35, n.37>, sig.41>)>, pk1.38)
+       z.2   = verify(c2.34,
+                      <'cosig', h(<<'read', A.30, id.35, n.37>, sig.41>)>, pk2.39)
+    
+    2. A     = A.42
+       c1    = sign(<'cosig', h(<<'read', A.42, id.47, n.49>, sig.53>)>, x.82)
+       c2    = c2.46
+       id    = id.47
+       n     = n.49
+       pk1   = pk(x.82)
+       pk2   = pk2.51
+       pkA   = pkA.52
+       sig   = sig.53
+       z     = verify(sig.53, <'read', A.42, id.47, n.49>, pkA.52)
+       z.1   = true
+       z.2   = verify(c2.46,
+                      <'cosig', h(<<'read', A.42, id.47, n.49>, sig.53>)>, pk2.51)
+    
+    3. A     = A.42
+       c1    = sign(<'cosig', 
+                     h(<<'read', A.42, id.47, n.49>, sign(<'read', A.42, id.47, n.49>, x.81)>)
+                    >,
+                    x.82)
+       c2    = c2.46
+       id    = id.47
+       n     = n.49
+       pk1   = pk(x.82)
+       pk2   = pk2.51
+       pkA   = pk(x.81)
+       sig   = sign(<'read', A.42, id.47, n.49>, x.81)
+       z     = true
+       z.1   = true
+       z.2   = verify(c2.46,
+                      <'cosig', 
+                       h(<<'read', A.42, id.47, n.49>, sign(<'read', A.42, id.47, n.49>, x.81)>)
+                      >,
+                      pk2.51)
+    
+    4. A     = A.43
+       c1    = c1.46
+       c2    = sign(<'cosig', h(<<'read', A.43, id.48, n.50>, sig.54>)>, x.84)
+       id    = id.48
+       n     = n.50
+       pk1   = pk1.51
+       pk2   = pk(x.84)
+       pkA   = pkA.53
+       sig   = sig.54
+       z     = verify(sig.54, <'read', A.43, id.48, n.50>, pkA.53)
+       z.1   = verify(c1.46,
+                      <'cosig', h(<<'read', A.43, id.48, n.50>, sig.54>)>, pk1.51)
+       z.2   = true
+    
+    5. A     = A.43
+       c1    = c1.46
+       c2    = sign(<'cosig', 
+                     h(<<'read', A.43, id.48, n.50>, sign(<'read', A.43, id.48, n.50>, x.83)>)
+                    >,
+                    x.84)
+       id    = id.48
+       n     = n.50
+       pk1   = pk1.51
+       pk2   = pk(x.84)
+       pkA   = pk(x.83)
+       sig   = sign(<'read', A.43, id.48, n.50>, x.83)
+       z     = true
+       z.1   = verify(c1.46,
+                      <'cosig', 
+                       h(<<'read', A.43, id.48, n.50>, sign(<'read', A.43, id.48, n.50>, x.83)>)
+                      >,
+                      pk1.51)
+       z.2   = true
+    
+    6. A     = A.43
+       c1    = sign(<'cosig', h(<<'read', A.43, id.48, n.50>, sig.54>)>, x.83)
+       c2    = sign(<'cosig', h(<<'read', A.43, id.48, n.50>, sig.54>)>, x.84)
+       id    = id.48
+       n     = n.50
+       pk1   = pk(x.83)
+       pk2   = pk(x.84)
+       pkA   = pkA.53
+       sig   = sig.54
+       z     = verify(sig.54, <'read', A.43, id.48, n.50>, pkA.53)
+       z.1   = true
+       z.2   = true
+    
+    7. A     = A.43
+       c1    = sign(<'cosig', 
+                     h(<<'read', A.43, id.48, n.50>, sign(<'read', A.43, id.48, n.50>, x.82)>)
+                    >,
+                    x.83)
+       c2    = sign(<'cosig', 
+                     h(<<'read', A.43, id.48, n.50>, sign(<'read', A.43, id.48, n.50>, x.82)>)
+                    >,
+                    x.84)
+       id    = id.48
+       n     = n.50
+       pk1   = pk(x.83)
+       pk2   = pk(x.84)
+       pkA   = pk(x.82)
+       sig   = sign(<'read', A.43, id.48, n.50>, x.82)
+       z     = true
+       z.1   = true
+       z.2   = true
+    
+    8. A     = A.46
+       c1    = c1.49
+       c2    = c2.50
+       id    = id.51
+       n     = n.53
+       pk1   = pk1.54
+       pk2   = pk2.55
+       pkA   = pk(x.90)
+       sig   = sign(<'read', A.46, id.51, n.53>, x.90)
+       z     = true
+       z.1   = verify(c1.49,
+                      <'cosig', 
+                       h(<<'read', A.46, id.51, n.53>, sign(<'read', A.46, id.51, n.53>, x.90)>)
+                      >,
+                      pk1.54)
+       z.2   = verify(c2.50,
+                      <'cosig', 
+                       h(<<'read', A.46, id.51, n.53>, sign(<'read', A.46, id.51, n.53>, x.90)>)
+                      >,
+                      pk2.55)
+  */
+
+rule (modulo E) Agent_Read:
+   [ AgentWait( A, sk, id, n ), In( aenc(<'dk', id, k>, pk(sk)) ) ]
+  --[ AgentRead( A, id, k ) ]->
+   [ ]
+
+  /* has exactly the trivial AC variant */
+
+rule (modulo E) Gate_Forget:
+   [ !GateKey( id, k ) ] --[ Forgot( id ), Once( <'F', id> ) ]-> [ ]
+
+  /* has exactly the trivial AC variant */
+
+lemma executable:
+  exists-trace
+  "∃ A id k #i.
+    ((((AgentRead( A, id, k ) @ #i) ∧ (¬(∃ #r. RevOwner( ) @ #r))) ∧
+      (¬(∃ W #r. RevW( W ) @ #r))) ∧
+     (¬(∃ #r. RevGate( ) @ #r))) ∧
+    (¬(∃ X #r. RevA( X ) @ #r))"
+/*
+guarded formula characterizing all satisfying traces:
+"∃ A id k #i.
+  (AgentRead( A, id, k ) @ #i)
+ ∧
+  (∀ #r. (RevOwner( ) @ #r) ⇒ ⊥) ∧
+  (∀ W #r. (RevW( W ) @ #r) ⇒ ⊥) ∧
+  (∀ #r. (RevGate( ) @ #r) ⇒ ⊥) ∧
+  (∀ X #r. (RevA( X ) @ #r) ⇒ ⊥)"
+*/
+simplify
+solve( AgentWait( A, sk, id, n ) ▶₀ #i )
+  case Agent_Request
+  solve( !KU( aenc(<'dk', id, k>, pk(~sk)) ) @ #vk )
+    case c_aenc
+    solve( !KU( pk(~sk) ) @ #vk.4 )
+      case Register_Agent
+      SOLVED // trace found
+    qed
+  qed
+qed
+
+lemma S1_no_read_without_trace:
+  all-traces
+  "∀ id k #s #j.
+    ((Record( id, k ) @ #s) ∧ (K( k ) @ #j)) ⇒
+    ((((∃ A n skA W #a #w.
+         (((AgentKey( A, skA ) @ #a) ∧
+           (WSaw( W, h(<<'read', A, id, n>, sign(<'read', A, id, n>, skA)>)
+            ) @ #w)) ∧
+          (#w < #j)) ∧
+         (¬(∃ #r. RevW( W ) @ #r))) ∨
+       (∃ W1 W2 #r1 #r2.
+         ((RevW( W1 ) @ #r1) ∧ (RevW( W2 ) @ #r2)) ∧ (¬(W1 = W2)))) ∨
+      (∃ #r. RevGate( ) @ #r)) ∨
+     (∃ #r. RevOwner( ) @ #r))"
+/*
+guarded formula characterizing all counter-examples:
+"∃ id k #s #j.
+  (Record( id, k ) @ #s) ∧ (K( k ) @ #j)
+ ∧
+  (∀ A n skA W #a #w.
+    (AgentKey( A, skA ) @ #a) ∧
+    (WSaw( W, h(<<'read', A, id, n>, sign(<'read', A, id, n>, skA)>) ) @ #w)
+   ⇒
+    ((¬(#w < #j)) ∨ (∃ #r. (RevW( W ) @ #r)))) ∧
+  (∀ W1 W2 #r1 #r2. (RevW( W1 ) @ #r1) ∧ (RevW( W2 ) @ #r2) ⇒ W1 = W2) ∧
+  (∀ #r. (RevGate( ) @ #r) ⇒ ⊥) ∧
+  (∀ #r. (RevOwner( ) @ #r) ⇒ ⊥)"
+*/
+simplify
+solve( !KU( ~k ) @ #vk )
+  case Gate_Release
+  solve( !KU( ~sk ) @ #vk.14 )
+    case Reveal_Agent
+    solve( !KU( sign(<'read', $A, ~id, n>, ~sk) ) @ #vk.11 )
+      case Agent_Request
+      solve( !KU( sign(<'cosig', 
+                        h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                       ~sk.1)
+             ) @ #vk.13 )
+        case Witness_Cosign
+        solve( !WLtk( $W, sk.3 ) ▶₀ #r )
+          case Register_Witness
+          solve( !KU( h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk.1)
+                        >)
+                 ) @ #vk.15 )
+            case c_h
+            solve( !KU( sign(<'cosig', 
+                              h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk.1)>)>,
+                             ~sk.2)
+                   ) @ #vk.16 )
+              case Witness_Cosign
+              by contradiction /* from formulas */
+            next
+              case c_sign
+              by solve( !KU( ~sk.2 ) @ #vk.18 )
+            qed
+          qed
+        qed
+      next
+        case c_sign
+        solve( !KU( ~sk.1 ) @ #vk.16 )
+          case Reveal_Witness
+          solve( !KU( h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)
+                 ) @ #vk.18 )
+            case c_h
+            solve( !KU( sign(<'cosig', 
+                              h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                             ~sk.2)
+                   ) @ #vk.17 )
+              case c_sign
+              solve( !KU( ~sk.2 ) @ #vk.20 )
+                case Reveal_Witness
+                by contradiction /* from formulas */
+              qed
+            qed
+          qed
+        qed
+      qed
+    next
+      case c_sign
+      solve( !KU( sign(<'cosig', 
+                        h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                       ~sk.1)
+             ) @ #vk.13 )
+        case Witness_Cosign
+        solve( !WLtk( $W, sk.3 ) ▶₀ #r )
+          case Register_Witness
+          solve( !KU( h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk.1)>)
+                 ) @ #vk.15 )
+            case c_h
+            solve( !KU( sign(<'cosig', 
+                              h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk.1)>)>,
+                             ~sk.2)
+                   ) @ #vk.16 )
+              case Witness_Cosign
+              by contradiction /* from formulas */
+            next
+              case c_sign
+              by solve( !KU( ~sk.2 ) @ #vk.18 )
+            qed
+          qed
+        qed
+      next
+        case c_sign
+        solve( !KU( ~sk.1 ) @ #vk.16 )
+          case Reveal_Witness
+          solve( !KU( h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)
+                 ) @ #vk.18 )
+            case c_h
+            solve( !KU( sign(<'cosig', 
+                              h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                             ~sk.2)
+                   ) @ #vk.17 )
+              case c_sign
+              solve( !KU( ~sk.2 ) @ #vk.20 )
+                case Reveal_Witness
+                by contradiction /* from formulas */
+              qed
+            qed
+          qed
+        qed
+      qed
+    qed
+  qed
+next
+  case Reveal_Gate
+  by contradiction /* from formulas */
+next
+  case Reveal_Owner
+  by contradiction /* from formulas */
+qed
+
+lemma S1_honest_agent:
+  all-traces
+  "∀ A id k #s #j.
+    ((Record( id, k ) @ #s) ∧ (AgentRead( A, id, k ) @ #j)) ⇒
+    ((((∃ B n skB W #a #w.
+         (((AgentKey( B, skB ) @ #a) ∧
+           (WSaw( W, h(<<'read', B, id, n>, sign(<'read', B, id, n>, skB)>)
+            ) @ #w)) ∧
+          (#w < #j)) ∧
+         (¬(∃ #r. RevW( W ) @ #r))) ∨
+       (∃ W1 W2 #r1 #r2.
+         ((RevW( W1 ) @ #r1) ∧ (RevW( W2 ) @ #r2)) ∧ (¬(W1 = W2)))) ∨
+      (∃ #r. RevGate( ) @ #r)) ∨
+     (∃ #r. RevOwner( ) @ #r))"
+/*
+guarded formula characterizing all counter-examples:
+"∃ A id k #s #j.
+  (Record( id, k ) @ #s) ∧ (AgentRead( A, id, k ) @ #j)
+ ∧
+  (∀ B n skB W #a #w.
+    (AgentKey( B, skB ) @ #a) ∧
+    (WSaw( W, h(<<'read', B, id, n>, sign(<'read', B, id, n>, skB)>) ) @ #w)
+   ⇒
+    ((¬(#w < #j)) ∨ (∃ #r. (RevW( W ) @ #r)))) ∧
+  (∀ W1 W2 #r1 #r2. (RevW( W1 ) @ #r1) ∧ (RevW( W2 ) @ #r2) ⇒ W1 = W2) ∧
+  (∀ #r. (RevGate( ) @ #r) ⇒ ⊥) ∧
+  (∀ #r. (RevOwner( ) @ #r) ⇒ ⊥)"
+*/
+simplify
+solve( AgentWait( A, sk, ~id, n ) ▶₀ #j )
+  case Agent_Request
+  solve( !KU( aenc(<'dk', ~id, ~k>, pk(~sk)) ) @ #vk )
+    case Gate_Release
+    solve( !KU( sign(<'read', $A, ~id, n.1>, ~sk) ) @ #vk.10 )
+      case Agent_Request
+      solve( !KU( sign(<'cosig', 
+                        h(<<'read', $A, ~id, ~n.1>, sign(<'read', $A, ~id, ~n.1>, ~sk)>)>,
+                       ~sk.1)
+             ) @ #vk.12 )
+        case Witness_Cosign
+        solve( !WLtk( $W, sk.3 ) ▶₀ #r )
+          case Register_Witness
+          solve( !KU( h(<<'read', $A, ~id, ~n.1>, 
+                         sign(<'read', $A, ~id, ~n.1>, ~sk)>)
+                 ) @ #vk.14 )
+            case c_h
+            solve( !KU( sign(<'cosig', 
+                              h(<<'read', $A, ~id, ~n.1>, sign(<'read', $A, ~id, ~n.1>, ~sk)>)>,
+                             ~sk.2)
+                   ) @ #vk.15 )
+              case Witness_Cosign
+              by contradiction /* from formulas */
+            next
+              case c_sign
+              by solve( !KU( ~sk.2 ) @ #vk.17 )
+            qed
+          qed
+        qed
+      next
+        case c_sign
+        solve( !KU( ~sk.1 ) @ #vk.15 )
+          case Reveal_Witness
+          solve( !KU( h(<<'read', $A, ~id, ~n.1>, 
+                         sign(<'read', $A, ~id, ~n.1>, ~sk)>)
+                 ) @ #vk.17 )
+            case c_h
+            solve( !KU( sign(<'cosig', 
+                              h(<<'read', $A, ~id, ~n.1>, sign(<'read', $A, ~id, ~n.1>, ~sk)>)>,
+                             ~sk.2)
+                   ) @ #vk.16 )
+              case c_sign
+              solve( !KU( ~sk.2 ) @ #vk.19 )
+                case Reveal_Witness
+                by contradiction /* from formulas */
+              qed
+            qed
+          qed
+        qed
+      qed
+    next
+      case c_sign
+      solve( !KU( ~sk ) @ #vk.14 )
+        case Reveal_Agent
+        solve( !KU( sign(<'cosig', 
+                          h(<<'read', $A, ~id, n.1>, sign(<'read', $A, ~id, n.1>, ~sk)>)>,
+                         ~sk.1)
+               ) @ #vk.13 )
+          case Witness_Cosign
+          solve( !WLtk( $W, sk.3 ) ▶₀ #r )
+            case Register_Witness
+            solve( !KU( h(<<'read', $A, ~id, n.1>, sign(<'read', $A, ~id, n.1>, ~sk)
+                          >)
+                   ) @ #vk.15 )
+              case c_h
+              solve( !KU( sign(<'cosig', 
+                                h(<<'read', $A, ~id, n.1>, sign(<'read', $A, ~id, n.1>, ~sk)>)>,
+                               ~sk.2)
+                     ) @ #vk.16 )
+                case Witness_Cosign
+                by contradiction /* from formulas */
+              next
+                case c_sign
+                by solve( !KU( ~sk.2 ) @ #vk.18 )
+              qed
+            qed
+          qed
+        next
+          case c_sign
+          solve( !KU( ~sk.1 ) @ #vk.16 )
+            case Reveal_Witness
+            solve( !KU( h(<<'read', $A, ~id, n.1>, sign(<'read', $A, ~id, n.1>, ~sk)
+                          >)
+                   ) @ #vk.18 )
+              case c_h
+              solve( !KU( sign(<'cosig', 
+                                h(<<'read', $A, ~id, n.1>, sign(<'read', $A, ~id, n.1>, ~sk)>)>,
+                               ~sk.2)
+                     ) @ #vk.17 )
+                case c_sign
+                solve( !KU( ~sk.2 ) @ #vk.20 )
+                  case Reveal_Witness
+                  by contradiction /* from formulas */
+                qed
+              qed
+            qed
+          qed
+        qed
+      qed
+    qed
+  next
+    case c_aenc
+    solve( !KU( ~k ) @ #vk.6 )
+      case Gate_Release
+      solve( !KU( ~sk.1 ) @ #vk.19 )
+        case Reveal_Agent
+        solve( !KU( sign(<'read', $A.1, ~id, n.1>, ~sk.1) ) @ #vk.16 )
+          case Agent_Request
+          solve( !KU( sign(<'cosig', 
+                            h(<<'read', $A.1, ~id, ~n.1>, sign(<'read', $A.1, ~id, ~n.1>, ~sk.1)>)>,
+                           ~sk.2)
+                 ) @ #vk.18 )
+            case Witness_Cosign
+            solve( !WLtk( $W, sk.4 ) ▶₀ #r )
+              case Register_Witness
+              solve( !KU( h(<<'read', $A.1, ~id, ~n.1>, 
+                             sign(<'read', $A.1, ~id, ~n.1>, ~sk.2)>)
+                     ) @ #vk.20 )
+                case c_h
+                solve( !KU( sign(<'cosig', 
+                                  h(<<'read', $A.1, ~id, ~n.1>, sign(<'read', $A.1, ~id, ~n.1>, ~sk.2)>)>,
+                                 ~sk.3)
+                       ) @ #vk.21 )
+                  case Witness_Cosign
+                  by contradiction /* from formulas */
+                next
+                  case c_sign
+                  by solve( !KU( ~sk.3 ) @ #vk.23 )
+                qed
+              qed
+            qed
+          next
+            case c_sign
+            solve( !KU( ~sk.2 ) @ #vk.21 )
+              case Reveal_Witness
+              solve( !KU( h(<<'read', $A.1, ~id, ~n.1>, 
+                             sign(<'read', $A.1, ~id, ~n.1>, ~sk.1)>)
+                     ) @ #vk.23 )
+                case c_h
+                solve( !KU( sign(<'cosig', 
+                                  h(<<'read', $A.1, ~id, ~n.1>, sign(<'read', $A.1, ~id, ~n.1>, ~sk.1)>)>,
+                                 ~sk.3)
+                       ) @ #vk.22 )
+                  case c_sign
+                  solve( !KU( ~sk.3 ) @ #vk.25 )
+                    case Reveal_Witness
+                    by contradiction /* from formulas */
+                  qed
+                qed
+              qed
+            qed
+          qed
+        next
+          case c_sign
+          solve( !KU( sign(<'cosig', 
+                            h(<<'read', $A.1, ~id, n.1>, sign(<'read', $A.1, ~id, n.1>, ~sk.1)>)>,
+                           ~sk.2)
+                 ) @ #vk.18 )
+            case Witness_Cosign
+            solve( !WLtk( $W, sk.4 ) ▶₀ #r )
+              case Register_Witness
+              solve( !KU( h(<<'read', $A.1, ~id, n.1>, 
+                             sign(<'read', $A.1, ~id, n.1>, ~sk.2)>)
+                     ) @ #vk.20 )
+                case c_h
+                solve( !KU( sign(<'cosig', 
+                                  h(<<'read', $A.1, ~id, n.1>, sign(<'read', $A.1, ~id, n.1>, ~sk.2)>)>,
+                                 ~sk.3)
+                       ) @ #vk.21 )
+                  case Witness_Cosign
+                  by contradiction /* from formulas */
+                next
+                  case c_sign
+                  by solve( !KU( ~sk.3 ) @ #vk.23 )
+                qed
+              qed
+            qed
+          next
+            case c_sign
+            solve( !KU( ~sk.2 ) @ #vk.21 )
+              case Reveal_Witness
+              solve( !KU( h(<<'read', $A.1, ~id, n.1>, 
+                             sign(<'read', $A.1, ~id, n.1>, ~sk.1)>)
+                     ) @ #vk.23 )
+                case c_h
+                solve( !KU( sign(<'cosig', 
+                                  h(<<'read', $A.1, ~id, n.1>, sign(<'read', $A.1, ~id, n.1>, ~sk.1)>)>,
+                                 ~sk.3)
+                       ) @ #vk.22 )
+                  case c_sign
+                  solve( !KU( ~sk.3 ) @ #vk.25 )
+                    case Reveal_Witness
+                    by contradiction /* from formulas */
+                  qed
+                qed
+              qed
+            qed
+          qed
+        qed
+      qed
+    next
+      case Reveal_Gate
+      by contradiction /* from formulas */
+    next
+      case Reveal_Owner
+      by contradiction /* from formulas */
+    qed
+  qed
+qed
+
+lemma S1_agent_bound:
+  all-traces
+  "∀ A id k #s #j.
+    ((Record( id, k ) @ #s) ∧ (AgentRead( A, id, k ) @ #j)) ⇒
+    ((((∃ n skA W #a #w.
+         (((AgentKey( A, skA ) @ #a) ∧
+           (WSaw( W, h(<<'read', A, id, n>, sign(<'read', A, id, n>, skA)>)
+            ) @ #w)) ∧
+          (#w < #j)) ∧
+         (¬(∃ #r. RevW( W ) @ #r))) ∨
+       (∃ W1 W2 #r1 #r2.
+         ((RevW( W1 ) @ #r1) ∧ (RevW( W2 ) @ #r2)) ∧ (¬(W1 = W2)))) ∨
+      (∃ #r. RevGate( ) @ #r)) ∨
+     (∃ #r. RevOwner( ) @ #r))"
+/*
+guarded formula characterizing all counter-examples:
+"∃ A id k #s #j.
+  (Record( id, k ) @ #s) ∧ (AgentRead( A, id, k ) @ #j)
+ ∧
+  (∀ n skA W #a #w.
+    (AgentKey( A, skA ) @ #a) ∧
+    (WSaw( W, h(<<'read', A, id, n>, sign(<'read', A, id, n>, skA)>) ) @ #w)
+   ⇒
+    ((¬(#w < #j)) ∨ (∃ #r. (RevW( W ) @ #r)))) ∧
+  (∀ W1 W2 #r1 #r2. (RevW( W1 ) @ #r1) ∧ (RevW( W2 ) @ #r2) ⇒ W1 = W2) ∧
+  (∀ #r. (RevGate( ) @ #r) ⇒ ⊥) ∧
+  (∀ #r. (RevOwner( ) @ #r) ⇒ ⊥)"
+*/
+simplify
+solve( AgentWait( A, sk, ~id, n ) ▶₀ #j )
+  case Agent_Request
+  solve( !KU( aenc(<'dk', ~id, ~k>, pk(~sk)) ) @ #vk )
+    case c_aenc
+    solve( !KU( ~k ) @ #vk.6 )
+      case Gate_Release
+      solve( !KU( ~sk.1 ) @ #vk.19 )
+        case Reveal_Agent
+        solve( !KU( sign(<'read', $A.1, ~id, n.1>, ~sk.1) ) @ #vk.16 )
+          case Agent_Request
+          solve( !KU( sign(<'cosig', 
+                            h(<<'read', $A.1, ~id, ~n.1>, sign(<'read', $A.1, ~id, ~n.1>, ~sk.1)>)>,
+                           ~sk.2)
+                 ) @ #vk.18 )
+            case Witness_Cosign
+            solve( !KU( h(<<'read', $A.1, ~id, ~n.1>, 
+                           sign(<'read', $A.1, ~id, ~n.1>, ~sk.1)>)
+                   ) @ #vk.20 )
+              case c_h
+              solve( !KU( sign(<'cosig', 
+                                h(<<'read', $A.1, ~id, ~n.1>, sign(<'read', $A.1, ~id, ~n.1>, ~sk.1)>)>,
+                               ~sk.3)
+                     ) @ #vk.21 )
+                case Witness_Cosign
+                solve( !KU( ~id ) @ #vk.13 )
+                  case Owner_NewRecord
+                  solve( !KU( ~n.1 ) @ #vk.21 )
+                    case Agent_Request
+                    solve( !KU( pk(~sk) ) @ #vk.18 )
+                      case Register_Agent
+                      SOLVED // trace found
+                    qed
+                  qed
+                qed
+              qed
+            qed
+          qed
+        qed
+      qed
+    qed
+  qed
+qed
+
+lemma gate_alone_breaks_S1:
+  exists-trace
+  "∃ id k #s #j.
+    (((Record( id, k ) @ #s) ∧ (K( k ) @ #j)) ∧
+     (¬(∃ W e #w. WSaw( W, e ) @ #w))) ∧
+    (¬(∃ #r. RevOwner( ) @ #r))"
+/*
+guarded formula characterizing all satisfying traces:
+"∃ id k #s #j.
+  (Record( id, k ) @ #s) ∧ (K( k ) @ #j)
+ ∧
+  (∀ W e #w. (WSaw( W, e ) @ #w) ⇒ ⊥) ∧ (∀ #r. (RevOwner( ) @ #r) ⇒ ⊥)"
+*/
+simplify
+solve( !KU( ~k ) @ #vk )
+  case Reveal_Gate
+  SOLVED // trace found
+qed
+
+lemma F_forget:
+  all-traces
+  "∀ id k #s #f #j.
+    ((((Record( id, k ) @ #s) ∧ (Forgot( id ) @ #f)) ∧ (K( k ) @ #j)) ∧
+     (¬(∃ #r. (RevGate( ) @ #r) ∧ (#r < #f)))) ⇒
+    (((∃ #j0. (K( k ) @ #j0) ∧ (#j0 < #f)) ∨
+      (∃ A e #x. (GRelease( A, id, e ) @ #x) ∧ (#x < #f))) ∨
+     (∃ #r. RevOwner( ) @ #r))"
+/*
+guarded formula characterizing all counter-examples:
+"∃ id k #s #f #j.
+  (Record( id, k ) @ #s) ∧ (Forgot( id ) @ #f) ∧ (K( k ) @ #j)
+ ∧
+  (∀ #r. (RevGate( ) @ #r) ⇒ ¬(#r < #f)) ∧
+  (∀ #j0. (K( k ) @ #j0) ⇒ ¬(#j0 < #f)) ∧
+  (∀ A e #x. (GRelease( A, id, e ) @ #x) ⇒ ¬(#x < #f)) ∧
+  (∀ #r. (RevOwner( ) @ #r) ⇒ ⊥)"
+*/
+simplify
+solve( !GateKey( ~id, k.1 ) ▶₀ #f )
+  case Owner_NewRecord
+  solve( !KU( ~k ) @ #vk )
+    case Gate_Release
+    by contradiction /* from formulas */
+  next
+    case Reveal_Gate
+    by contradiction /* cyclic */
+  next
+    case Reveal_Owner
+    by contradiction /* from formulas */
+  qed
+qed
+
+/* All wellformedness checks were successful. */
+
+/*
+Generated from:
+Tamarin version 1.12.0
+Maude version 3.5.1
+Git revision: UNKNOWN, branch: UNKNOWN
+Compiled at: 2026-03-08 09:49:47.765662 UTC
+*/
+
+end
+
+==============================================================================
+summary of summaries:
+
+analyzed: readmark_gate.spthy
+
+  processing time: 1.16s
+  
+  executable (exists-trace): verified (5 steps)
+  S1_no_read_without_trace (all-traces): verified (28 steps)
+  S1_honest_agent (all-traces): verified (54 steps)
+  S1_agent_bound (all-traces): falsified - found trace (13 steps)
+  gate_alone_breaks_S1 (exists-trace): verified (3 steps)
+  F_forget (all-traces): verified (6 steps)
+
+==============================================================================

@@ -1,0 +1,78 @@
+# Tamarin models
+
+Symbolic models of the Mnemoward read and forget protocols, checked with Tamarin 1.12.0 and Maude 3.5.1. File names keep the earlier working name (readmark).
+
+Run: `./run.sh [seconds]` (default limit 600 s per file; the two main models finish in about 62 s and 1 s).
+
+## Files
+
+- `readmark_threshold.spthy`: main model, v0.3, three guardians with 2-of-3 Shamir shares.
+- `readmark_gate.spthy`: earlier model with a single Gate.
+- `readmark_threshold_fix.spthy`: the threshold model with the forget fix (guardians apply each other's forgets from the log before any release). Proof run in progress, results not yet published.
+- `*.out`: full `tamarin-prover --prove` output.
+
+## What is modelled
+
+1. The owner creates a record: key DK and three shares `sh1(DK)`, `sh2(DK)`, `sh3(DK)`, one per guardian.
+2. An agent signs `<'read', agent, id, nonce>`.
+3. Witnesses (any number, each with its own key) sign the log entry `e = h(request, sig)` and store it.
+4. The owner's auditor reads entries from witnesses, not from the log.
+5. A guardian checks the agent signature and two signatures from distinct witnesses over `e`, then releases its share encrypted to the agent.
+6. An honest agent combines two shares into DK.
+7. Forget: a guardian punctures its share; afterwards it never releases it, even if compromised later.
+8. Compromise: Reveal rules for the owner, each witness, each agent and each guardian. The log operator and the network are the adversary.
+
+## Abstractions
+
+- Merkle proofs, consistency and split-view detection are not modelled. A witness signs the entry itself, so "the owner will see it" means "an honest witness holds it". The code and tests cover the Merkle part.
+- The log entry is only `rc = h(request, sig)`. The owner copy, timestamps, nonce uniqueness and policy (grants, scopes, quotas) are not modelled, so the results hold even without policy.
+- Shamir is an equational theory: any two distinct shares recover DK, one share gives nothing.
+- Puncturing is a restriction that forbids using a share after `Forgot`.
+- Unbounded records, agents, witnesses and sessions.
+
+## Results: threshold model
+
+| Lemma | Meaning | Result |
+|---|---|---|
+| `executable` | a normal read is possible | verified |
+| `executable_forget_then_read_other` | after one forget, other records still read | verified |
+| `S1_no_read_without_trace` | if the adversary knows DK, an honest witness stored a signed request for that record earlier (unless 2 witnesses, 2 guardians or the owner are compromised) | verified |
+| `S1_honest_agent` | same for an honest agent that read the record | verified |
+| `T_one_guardian_not_enough` | one fully compromised guardian does not yield DK without a witnessed entry | verified |
+| `T_two_guardians_suffice` | sanity check: two compromised guardians do yield DK | verified (expected attack) |
+| `F_forget` | forget at two honest guardians makes DK unreachable | **falsified** |
+| `F_attack_no_compromise` | the same attack with no compromise at all | verified (attack exists) |
+| `F_forget_no_prior_release` | forget holds if the forgetting guardians never released a share of that record | verified |
+| `F_forget_all_three` | forget holds if all three guardians forgot | verified |
+
+## Results: single-Gate model
+
+| Lemma | Result |
+|---|---|
+| `executable` | verified |
+| `S1_no_read_without_trace` | verified |
+| `S1_honest_agent` | verified |
+| `S1_agent_bound` (the reading agent itself is in the log) | **falsified**: an agent can forward DK to another agent; copying cannot be prevented, only attributed |
+| `gate_alone_breaks_S1` | verified (expected: one compromised Gate breaks S1, which is why the threshold exists) |
+| `F_forget` | verified |
+
+## The forget attack
+
+Trace `F_attack_no_compromise`, 19 steps:
+1. The agent makes a normal, witnessed request but collects only one share, from guardian 1. It does not have DK yet.
+2. The owner forgets the record at guardians 1 and 2.
+3. The agent makes a second witnessed request to guardian 3, which was offline during the forget, gets `sh3(DK)` and recovers DK.
+
+The first design claimed "forget holds once n-t+1 guardians punctured". With static shares that is false: a share released earlier stays useful forever.
+
+Fix in code (v0.3): before any release a guardian scans the log and applies every forget signed by its peers; a forget counts as complete only when all n guardians punctured, otherwise it is "pending". The attack is reproduced and closed in `demo.js`, scenario 15. The remaining boundary is inherent to 2-of-3: a share obtained before the forget plus one compromised guardian still yields DK. That case is equivalent to "the agent started reading before the forget", and its request is in the owner's feed.
+
+## Not covered
+
+- Merkle proofs, split view, consistency checks.
+- That the owner can decrypt the owner copy (`box`).
+- Policy, freshness, nonce replay.
+- Forget receipts in the log and their verification by the auditor.
+- Timing: "the owner will see" does not mean "in time".
+- Real field arithmetic, the GGM tree and HMAC are idealised.
+- Post-quantum primitives: in a symbolic model signatures and encryption are ideal anyway.

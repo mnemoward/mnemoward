@@ -1,0 +1,226 @@
+theory Readmark_Threshold
+begin
+
+/*
+  Readmark core, threshold version (v0.3 plan): read request -> witnessed log
+  -> 3 guardians, Shamir 2-of-3 shares of the record key DK -> agent.
+  Sources: SPEC.md, CORE.md, src/parties.js, src/keytree.js (30.11.2026).
+
+  Abstractions (see README.md):
+  - Log operator = the network adversary. Merkle tree, inclusion and
+    consistency proofs are abstracted: a witness cosigns the log entry e itself
+    and stores it (!Seen). "Owner will see e" == "an honest witness stored e"
+    (rule Auditor reads witness heads, not the log).
+  - Entry e = h(<request, reqSig>) (the rc commitment). The owner-readable box,
+    freshness (ts), nonces, grants, scopes, quota are not modelled: a guardian
+    releases to any registered agent with a valid witnessed request.
+  - Shamir 2-of-3: shares sh1(k), sh2(k), sh3(k); any two distinct shares
+    reconstruct k via rec (equations below). One share alone gives nothing.
+  - Puncturing the key tree: shares are persistent facts !GShare, and the
+    restriction punctured says that after Forgot(g,id) guardian g never uses
+    (releases or leaks) that share again. This is equivalent to deleting a
+    linear state fact, but avoids a non-terminating loop in backward search.
+  - One key pk(sk) per agent for both signing and encryption.
+*/
+
+builtins: signing, asymmetric-encryption, hashing
+
+functions: sh1/1, sh2/1, sh3/1, rec/2
+equations:
+  rec(sh1(k), sh2(k)) = k,
+  rec(sh1(k), sh3(k)) = k,
+  rec(sh2(k), sh3(k)) = k
+
+restriction eq:   "All x y #i. Eq(x, y)@i ==> x = y"
+restriction neq:  "All x #i. Neq(x, x)@i ==> F"
+restriction once: "All x #i #j. Once(x)@i & Once(x)@j ==> #i = #j"
+// After puncturing, the share is gone: no release, no leak on compromise.
+restriction punctured: "All g id #u #f. Use(g, id)@u & Forgot(g, id)@f ==> #u < #f"
+
+// ---------- setup ----------
+rule Register_Witness:
+  [ Fr(~sk) ] --[ Once(<'W', $W>), WitnessKey($W, ~sk) ]->
+  [ !WLtk($W, ~sk), !WPk($W, pk(~sk)), Out(pk(~sk)) ]
+
+rule Register_Agent:
+  [ Fr(~sk) ] --[ Once(<'A', $A>), AgentKey($A, ~sk) ]->
+  [ !ALtk($A, ~sk), !APk($A, pk(~sk)), Out(pk(~sk)) ]
+
+// Owner creates a record id with key DK = ~k and deals shares to guardians
+// over private channels (their enrollment).
+rule Owner_NewRecord:
+  [ Fr(~id), Fr(~k) ]
+  --[ Record(~id, ~k) ]->
+  [ !Owner(~id, ~k), Out(~id),
+    !GShare('1', ~id, sh1(~k)), !GShare('2', ~id, sh2(~k)), !GShare('3', ~id, sh3(~k)) ]
+
+// ---------- compromise ----------
+rule Reveal_Owner:   [ !Owner(id, k) ] --[ RevOwner() ]-> [ Out(k) ]
+rule Reveal_Witness: [ !WLtk(W, sk) ] --[ RevW(W) ]-> [ Out(sk) ]
+rule Reveal_Agent:   [ !ALtk(A, sk) ] --[ RevA(A) ]-> [ Out(sk) ]
+// A compromised guardian leaks every share it still holds (not punctured ones).
+rule Reveal_Guardian:
+  [ !GShare(g, id, s) ] --[ RevG(g), Use(g, id) ]-> [ Out(s) ]
+
+// ---------- read ----------
+rule Agent_Request:
+  let req = <'read', $A, id, ~n>
+      sig = sign(req, sk)
+  in
+  [ !ALtk($A, sk), In(id), Fr(~n) ]
+  --[ Requested($A, id, ~n) ]->
+  [ AgentWait($A, sk, id, ~n), Out(<req, sig>) ]
+
+// Witness cosigns an entry (log head that contains it) and keeps it in its view.
+rule Witness_Cosign:
+  [ !WLtk(W, sk), In(e) ]
+  --[ WSaw(W, e) ]->
+  [ !Seen(W, e), Out(sign(<'cosig', e>, sk)) ]
+
+// Owner's auditor pulls what witnesses have seen.
+rule Auditor:
+  [ !Seen(W, e) ] --[ OwnerSees(e) ]-> [ ]
+
+// Guardian g: checks agent signature and 2 cosignatures of distinct witnesses
+// over the entry, then sends its share encrypted to the agent.
+rule Guardian_Release:
+  let req = <'read', A, id, n>
+      e   = h(<req, sig>)
+  in
+  [ !GShare(g, id, s), !APk(A, pkA), !WPk(W1, pk1), !WPk(W2, pk2),
+    In(<req, sig, c1, c2>) ]
+  --[ Neq(W1, W2),
+      Eq(verify(sig, req, pkA), true),
+      Eq(verify(c1, <'cosig', e>, pk1), true),
+      Eq(verify(c2, <'cosig', e>, pk2), true),
+      GRelease(g, A, id, e), Use(g, id) ]->
+  [ Out(aenc(<'share', g, id, s>, pkA)) ]
+
+// Honest agent combines two shares.
+rule Agent_Combine12:
+  [ AgentWait(A, sk, id, n),
+    In(aenc(<'share', '1', id, sh1(k)>, pk(sk))), In(aenc(<'share', '2', id, sh2(k)>, pk(sk))) ]
+  --[ AgentRead(A, id, k) ]-> [ ]
+rule Agent_Combine13:
+  [ AgentWait(A, sk, id, n),
+    In(aenc(<'share', '1', id, sh1(k)>, pk(sk))), In(aenc(<'share', '3', id, sh3(k)>, pk(sk))) ]
+  --[ AgentRead(A, id, k) ]-> [ ]
+rule Agent_Combine23:
+  [ AgentWait(A, sk, id, n),
+    In(aenc(<'share', '2', id, sh2(k)>, pk(sk))), In(aenc(<'share', '3', id, sh3(k)>, pk(sk))) ]
+  --[ AgentRead(A, id, k) ]-> [ ]
+
+// ---------- forget ----------
+// Guardian punctures its share of this record: the state is gone for good.
+rule Guardian_Forget:
+  [ !GShare(g, id, s) ] --[ Forgot(g, id), Once(<'F', g, id>) ]-> [ ]
+
+// ================= lemmas =================
+
+lemma executable:
+  exists-trace
+  "Ex A id k #i. AgentRead(A, id, k)@i
+   & not (Ex #r. RevOwner()@r) & not (Ex W #r. RevW(W)@r)
+   & not (Ex g #r. RevG(g)@r) & not (Ex X #r. RevA(X)@r)"
+
+// Forget is reachable and does not block reading other records.
+lemma executable_forget_then_read_other:
+  exists-trace
+  "Ex A id id2 k g #f #i. Forgot(g, id)@f & AgentRead(A, id2, k)@i & #f < #i
+   & not (id = id2) & not (Ex X #r. RevA(X)@r) & not (Ex g2 #r. RevG(g2)@r)"
+
+// S1: no read without a trace. If DK is known to the adversary (any dishonest
+// or compromised agent), then before that some agent A's request for this
+// record, signed with A's key, was stored by an honest witness.
+lemma S1_no_read_without_trace:
+  "All id k #s #j. Record(id, k)@s & K(k)@j ==>
+     (Ex A n skA W #a #w. AgentKey(A, skA)@a
+        & WSaw(W, h(<<'read', A, id, n>, sign(<'read', A, id, n>, skA)>))@w
+        & #w < #j & not (Ex #r. RevW(W)@r))
+   | (Ex W1 W2 #r1 #r2. RevW(W1)@r1 & RevW(W2)@r2 & not (W1 = W2))
+   | (Ex g1 g2 #r1 #r2. RevG(g1)@r1 & RevG(g2)@r2 & not (g1 = g2))
+   | (Ex #r. RevOwner()@r)"
+
+// Same for an honest agent that decrypted the record: SOME agent's request
+// was witnessed (a dishonest agent can always pass DK on, see gate model).
+lemma S1_honest_agent:
+  "All A id k #s #j. Record(id, k)@s & AgentRead(A, id, k)@j ==>
+     (Ex B n skB W #a #w. AgentKey(B, skB)@a
+        & WSaw(W, h(<<'read', B, id, n>, sign(<'read', B, id, n>, skB)>))@w
+        & #w < #j & not (Ex #r. RevW(W)@r))
+   | (Ex W1 W2 #r1 #r2. RevW(W1)@r1 & RevW(W2)@r2 & not (W1 = W2))
+   | (Ex g1 g2 #r1 #r2. RevG(g1)@r1 & RevG(g2)@r2 & not (g1 = g2))
+   | (Ex #r. RevOwner()@r)"
+
+// T: one compromised guardian is not enough. Even with guardian g fully
+// compromised, DK needs a request stored by an honest witness.
+lemma T_one_guardian_not_enough:
+  "All id k g #s #j #r. Record(id, k)@s & K(k)@j & RevG(g)@r ==>
+     (Ex A n skA W #a #w. AgentKey(A, skA)@a
+        & WSaw(W, h(<<'read', A, id, n>, sign(<'read', A, id, n>, skA)>))@w
+        & #w < #j & not (Ex #r2. RevW(W)@r2))
+   | (Ex g2 #r2. RevG(g2)@r2 & not (g = g2))
+   | (Ex W1 W2 #r1 #r2. RevW(W1)@r1 & RevW(W2)@r2 & not (W1 = W2))
+   | (Ex #r2. RevOwner()@r2)"
+
+// Threshold is tight: two compromised guardians give DK with nothing in any
+// witness view (expected: verified = attack trace exists).
+lemma T_two_guardians_suffice:
+  exists-trace
+  "Ex id k #s #j. Record(id, k)@s & K(k)@j
+   & not (Ex W e #w. WSaw(W, e)@w) & not (Ex #r. RevOwner()@r)"
+
+// F as stated in the task: two honest guardians punctured, the agent did not
+// know DK before that (adversary did not know it, and no two distinct guardians
+// had released their shares before the later Forget), then DK is never learned.
+lemma F_forget:
+  "All id k g1 g2 #s #f1 #f2 #j.
+     Record(id, k)@s & Forgot(g1, id)@f1 & Forgot(g2, id)@f2 & not (g1 = g2)
+     & not (Ex #r. RevG(g1)@r & #r < #f1) & not (Ex #r. RevG(g2)@r & #r < #f2)
+     & K(k)@j ==>
+       (Ex #j0. K(k)@j0 & (#j0 < #f1 | #j0 < #f2))
+     | (Ex ga gb A1 A2 e1 e2 #x #y. GRelease(ga, A1, id, e1)@x & GRelease(gb, A2, id, e2)@y
+          & not (ga = gb) & (#x < #f1 | #x < #f2) & (#y < #f1 | #y < #f2))
+     | (Ex h1 h2 #r1 #r2. RevG(h1)@r1 & RevG(h2)@r2 & not (h1 = h2))
+     | (Ex #r. RevOwner()@r)"
+
+// Attack on F without any compromise of guardians, witnesses or owner: the
+// agent got one share before the Forget (logged request), then after g1 and g2
+// punctured, asks the third, still honest guardian and combines.
+lemma F_attack_no_compromise:
+  exists-trace
+  "Ex id k g1 g2 #s #f1 #f2 #j.
+     Record(id, k)@s & Forgot(g1, id)@f1 & Forgot(g2, id)@f2 & not (g1 = g2)
+     & K(k)@j & not (Ex #j0. K(k)@j0 & (#j0 < #f1 | #j0 < #f2))
+     & not (Ex g #r. RevG(g)@r) & not (Ex W #r. RevW(W)@r) & not (Ex #r. RevOwner()@r)"
+
+// F, fixed variant 1: same, plus the two forgetting guardians never handed out
+// their share of this record before they punctured it.
+lemma F_forget_no_prior_release:
+  "All id k g1 g2 #s #f1 #f2 #j.
+     Record(id, k)@s & Forgot(g1, id)@f1 & Forgot(g2, id)@f2 & not (g1 = g2)
+     & not (Ex #r. RevG(g1)@r & #r < #f1) & not (Ex #r. RevG(g2)@r & #r < #f2)
+     & not (Ex A e #x. GRelease(g1, A, id, e)@x)
+     & not (Ex A e #x. GRelease(g2, A, id, e)@x)
+     & K(k)@j ==>
+       (Ex #j0. K(k)@j0 & (#j0 < #f1 | #j0 < #f2))
+     | (Ex ga gb A1 A2 e1 e2 #x #y. GRelease(ga, A1, id, e1)@x & GRelease(gb, A2, id, e2)@y
+          & not (ga = gb) & (#x < #f1 | #x < #f2) & (#y < #f1 | #y < #f2))
+     | (Ex h1 h2 #r1 #r2. RevG(h1)@r1 & RevG(h2)@r2 & not (h1 = h2))
+     | (Ex #r. RevOwner()@r)"
+
+// F, fixed variant 2: all three guardians punctured, none compromised before
+// its own forget. Then only an agent that already had DK keeps it.
+lemma F_forget_all_three:
+  "All id k #s #f1 #f2 #f3 #j.
+     Record(id, k)@s & Forgot('1', id)@f1 & Forgot('2', id)@f2 & Forgot('3', id)@f3
+     & not (Ex #r. RevG('1')@r & #r < #f1)
+     & not (Ex #r. RevG('2')@r & #r < #f2)
+     & not (Ex #r. RevG('3')@r & #r < #f3)
+     & K(k)@j ==>
+       (Ex #j0. K(k)@j0 & (#j0 < #f1 | #j0 < #f2 | #j0 < #f3))
+     | (Ex ga gb A1 A2 e1 e2 #x #y. GRelease(ga, A1, id, e1)@x & GRelease(gb, A2, id, e2)@y
+          & not (ga = gb) & (#x < #f1 | #x < #f2 | #x < #f3) & (#y < #f1 | #y < #f2 | #y < #f3))
+     | (Ex #r. RevOwner()@r)"
+
+end

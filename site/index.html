@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Mnemoward</title>
+<meta name="description" content="An open protocol: AI agents get the key to your private records only after the read is in a witnessed public log. Every read is visible, every forget has a receipt.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="wrap">
+<nav>
+  <a class="brand" href="./">Mnemoward <span>v0.3</span></a>
+  <ul>
+    <li><a href="spec.html">Spec</a></li>
+    <li><a href="/log/dev/checkpoint">Log</a></li>
+    <li><a href="https://github.com/mnemoward">GitHub</a></li>
+  </ul>
+</nav>
+
+<div class="hero">
+  <div>
+    <h1>No read without a trace.</h1>
+    <p class="lead">An open protocol for personal data that AI agents read. The key to a record is released only after the read request is in a public log cosigned by independent witnesses. You see every read, and every forget comes with a receipt.</p>
+  </div>
+  <div class="cta">
+    <a class="btn primary" href="spec.html">Read the spec</a>
+    <a class="btn" href="https://github.com/mnemoward">Source on GitHub</a>
+  </div>
+  <div class="note" aria-live="polite">
+    <div class="meta"><span id="cp-status">Dev log checkpoint</span><a href="/log/dev/checkpoint">/log/dev/checkpoint</a></div>
+    <pre id="cp">mnemoward.org/log/dev
+&lt;tree size&gt;
+&lt;root hash&gt;
+
+— mnemoward.org/log/dev &lt;signature&gt;</pre>
+  </div>
+</div>
+
+<section>
+  <div class="label">The problem</div>
+  <h2>Assistants read your notes and medical records. Nobody can check what they read.</h2>
+  <div class="two">
+    <div><h3>Logs kept by the reader</h3><p>Where an access log exists, the service that reads your data also keeps the log. It can drop or rewrite entries, and you have no way to tell.</p></div>
+    <div><h3>Deletion on trust</h3><p>"Deleted" usually means a flag in a database, plus backups and partner copies. There is nothing you can verify.</p></div>
+  </div>
+</section>
+
+<section>
+  <div class="label">How it works</div>
+  <h2>Four steps, in this order</h2>
+  <ol class="steps">
+    <li><span class="n">01 request</span><h3>The agent signs</h3><p>Who it is, which record, and the purpose.</p></li>
+    <li><span class="n">02 log</span><h3>Witnesses cosign</h3><p>The request enters an append-only Merkle log. Witnesses refuse to sign a log that rewrites history.</p></li>
+    <li><span class="n">03 release</span><h3>2 of 3 guardians</h3><p>Each guardian checks the logged request, then releases its share of the key. One guardian alone cannot open anything.</p></li>
+    <li><span class="n">04 audit</span><h3>You see the feed</h3><p>Who, what, why, when, and every refused attempt, read through the witnesses.</p></li>
+  </ol>
+  <p>Forget: each guardian punctures its key tree so the record's key can no longer be derived, and logs a signed statement. Anyone can check the receipt with public keys.</p>
+</section>
+
+<section>
+  <div class="label">Modules</div>
+  <h2>A small core, everything else plugs into the same log</h2>
+  <div class="tablewrap">
+    <table class="mods">
+      <thead><tr><th>Module</th><th>Answers</th><th>Status</th></tr></thead>
+      <tbody>
+        <tr><td>Read</td><td>Who read what, and why</td><td><span class="pill ok">working</span></td></tr>
+        <tr><td>Forget</td><td>What can no longer be opened</td><td><span class="pill ok">working</span></td></tr>
+        <tr><td>Threshold</td><td>No single key holder</td><td><span class="pill ok">working</span></td></tr>
+        <tr><td>MCP gateway</td><td>Plugs into any MCP-capable assistant</td><td><span class="pill ok">working</span></td></tr>
+        <tr><td>Independent witnesses</td><td>Cosigning by the Witness Network</td><td><span class="pill wip">in progress</span></td></tr>
+        <tr><td>Consent seal</td><td>Who approved the exact request</td><td><span class="pill plan">designed</span></td></tr>
+        <tr><td>Blind recall</td><td>Storage does not learn what was fetched</td><td><span class="pill plan">planned</span></td></tr>
+        <tr><td>Model receipt</td><td>Which model produced the answer</td><td><span class="pill plan">planned</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section>
+  <div class="label">Checked</div>
+  <h2>Tested against references, modelled in Tamarin</h2>
+  <div class="two">
+    <div><h3>Standard formats</h3><p>Checkpoints and cosignatures follow C2SP, the format used by the Go checksum database and the Witness Network. The Merkle code passes the official RFC 6962 vectors and cross-verifies with the Go reference implementation.</p></div>
+    <div><h3>An attack found and fixed</h3><p>Tamarin falsified our first forget claim: an agent could keep one key share from before the forget and ask a guardian that missed it. Guardians now apply each other's forgets from the log first. The details are in the spec.</p></div>
+  </div>
+  <p>Experimental prototype. Not audited. Do not use for real data yet.</p>
+</section>
+
+<footer>
+  <span>Mnemoward · Apache-2.0</span>
+  <span><a href="spec.html">Spec</a> · <a href="/log/dev/checkpoint">Log</a> · <a href="https://github.com/mnemoward">GitHub</a></span>
+</footer>
+</div>
+<script>
+(async () => {
+  const out = document.getElementById('cp'), st = document.getElementById('cp-status');
+  try {
+    const r = await fetch('/log/dev/checkpoint', { cache: 'no-store' });
+    if (!r.ok) throw new Error(r.status);
+    const t = await r.text();
+    if (!t.startsWith('mnemoward.org/log/dev\n')) throw new Error('unexpected');
+    out.textContent = t.trim();
+    st.innerHTML = '<span class="live">Live checkpoint</span> · ' + t.split('\n')[1] + ' entries';
+  } catch (e) {
+    st.textContent = 'Dev log checkpoint (format)';
+  }
+})();
+</script>
+</body>
+</html>

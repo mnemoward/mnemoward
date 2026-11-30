@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Mnemoward spec v0.3</title>
+<meta name="description" content="Mnemoward v0.3 specification: witnessed reads and provable forgetting for personal data.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="wrap">
+<nav>
+  <a class="brand" href="./">Mnemoward <span>v0.3</span></a>
+  <ul>
+    <li><a href="spec.html">Spec</a></li>
+    <li><a href="/log/dev/checkpoint">Log</a></li>
+    <li><a href="https://github.com/mnemoward">GitHub</a></li>
+  </ul>
+</nav>
+<article class="doc">
+<h1 id="mnemoward-v0-3-witnessed-reads-and-provable-forgetting-for-personal-data">Mnemoward v0.3: witnessed reads and provable forgetting for personal data</h1>
+<p>Status: draft, December 2026. Experimental. Not reviewed. Do not use for real data yet.</p>
+<h2 id="1-problem">1. Problem</h2>
+<p>AI agents increasingly read personal memory: notes, diaries, medical records, messages. Today a person cannot check which agent read what, why, or whether a deleted record can still be opened. Where an access log exists, the service that reads the data also keeps the log, and it can edit it.</p>
+<p>Mnemoward makes the decryption key for a record available only after the read request is in an append-only log that independent witnesses cosign and only the owner can fully read. Deletion ("forget") destroys the key and leaves a signed receipt in the same log.</p>
+<p>Prior art: accountable decryption (Ryan 2017, <a href="https://eprint.iacr.org/2023/1519">formalisation 2023</a>), Certificate Transparency (<a href="https://www.rfc-editor.org/rfc/rfc9162">RFC 9162</a>), puncturable encryption and GGM trees. The contribution here is the assembly, the formats and the placement in front of AI agents, not new primitives.</p>
+<h2 id="2-properties">2. Properties</h2>
+<ul><li><strong>S1, no read without a trace.</strong> If anyone recovers a record key, an earlier read request for that record, signed by some agent, is held by an honest witness. The owner's auditor will see it, or will obtain a transferable proof that the log equivocated.</li><li><strong>T, threshold.</strong> With n guardians and threshold t, fewer than t compromised guardians cannot release a key without a witnessed request.</li><li><strong>F, forget.</strong> After a forget is in the log, no request logged later opens the record while fewer than t guardians are compromised. The precise statement and its limit are in section 7.</li><li><strong>Non-repudiation.</strong> Every read and denied attempt is signed by the agent and logged.</li><li><strong>Public verification.</strong> Anyone can check read and forget receipts with public keys only.</li></ul>
+<p>Not provided: preventing an agent from copying what it already read (copying is attributed, not prevented); control over plaintext once it enters a model's context; real-time detection (the auditor syncs periodically, as in CT); hiding which record IDs are requested from the storage operator (planned: private information retrieval).</p>
+<h2 id="3-parties">3. Parties</h2>
+<div class="tablewrap"><table><thead><tr><th>Role</th><th>What it is</th><th>Trust</th></tr></thead><tbody><tr><td>Owner</td><td>the person whose data it is</td><td>trusts itself</td></tr><tr><td>Guardian (Gate)</td><td>key holder; v0.3 uses n=3, t=2 (for example laptop, phone, server)</td><td>fewer than t are dishonest</td></tr><tr><td>Store</td><td>holds ciphertext (cloud, disk)</td><td>untrusted, sees only ciphertext</td></tr><tr><td>Log</td><td>append-only Merkle log operator</td><td>untrusted, may hide entries or equivocate</td></tr><tr><td>Witness</td><td>independent cosigners of checkpoints</td><td>fewer than k collude</td></tr><tr><td>Agent</td><td>the reader: AI agent, app, clinician</td><td>untrusted</td></tr><tr><td>Auditor</td><td>the owner's client that follows the log</td><td>trusts itself</td></tr></tbody></table></div>
+<h2 id="4-data-formats">4. Data formats</h2>
+<p>All signed objects are canonical JSON (keys sorted recursively, close to RFC 8785). Binary values are base64url unless a C2SP format says otherwise. Wire identifiers keep the legacy <code>rm</code> prefix in v0.3.</p>
+<h3 id="4-1-records-and-keys">4.1 Records and keys</h3>
+<ul><li>Each guardian i holds a puncturable key tree of depth 32 (section 6). A record gets a leaf number <code>leaf</code> (never reused).</li><li>Record key DK is 32 random bytes. The record is <code>AES-256-GCM(DK, text, aad = id)</code>.</li><li>DK is split with Shamir t-of-n over GF(256) (polynomial 0x11b). Share i is stored as <code>AES-256-GCM(K_i, share_i, aad = id + "#s" + i)</code> where <code>K_i = HKDF-SHA256(leaf_seed_i, "rec:" + id)</code>.</li><li>The owner's device erases DK and the shares after writing. No party holds DK at rest.</li></ul>
+<h3 id="4-2-grant">4.2 Grant</h3>
+<p><code>{agent_pub, enc_pub, scopes[], max_reads, expires}</code>, held by each guardian.</p>
+<h3 id="4-3-read-request-and-log-entry">4.3 Read request and log entry</h3>
+<pre><code>ReadRequest = {v: "rm0.1/read", agent, name, ids[], purpose, ts, nonce, log}
+reqSig      = Sign(agent_key, canon(ReadRequest))
+inner       = canon({request, reqSig})
+Entry       = {v: "rm0.1/entry",
+               rc:  SHA-256(inner),                                  // public commitment
+               box: Seal(owner_audit_pub, inner, "readmark/v0.1/audit")}  // owner only</code></pre>
+<p><code>Seal</code> is X25519 ephemeral-static, HKDF-SHA256 (salt = ephemeral public key, info as given), AES-256-GCM. Witnesses and third parties see only hashes and ciphertext.</p>
+<h3 id="4-4-forget-statement-and-entry">4.4 Forget statement and entry</h3>
+<pre><code>ForgetStatement = {v: "rm0.2/forget", gate, name, id, leaf, reason, ts,
+                   before, after, frontier}</code></pre>
+<p><code>before</code> and <code>after</code> are hashes of the sorted node identifiers of the guardian's key-tree frontier (never the seeds); <code>frontier</code> is its size. The guardian signs the statement and logs <code>{v: "rm0.2/forget", rc, box}</code> with info <code>readmark/v0.2/forget</code>.</p>
+<h3 id="4-5-checkpoint-c2sp">4.5 Checkpoint (C2SP)</h3>
+<p>The log publishes a <a href="https://c2sp.org/signed-note">C2SP signed note</a> checkpoint (<a href="https://c2sp.org/tlog-checkpoint">tlog-checkpoint</a>):</p>
+<pre><code>mnemoward.org/log/dev
+&lt;tree size&gt;
+&lt;root hash, standard base64&gt;
+
+— &lt;log key name&gt; &lt;base64(keyID || Ed25519 signature)&gt;
+— &lt;witness name&gt; &lt;base64(keyID || timestamp || signature)&gt;</code></pre>
+<p>Witness cosignatures follow <a href="https://c2sp.org/tlog-cosignature">tlog-cosignature</a> (<code>cosignature/v1</code>, type 0x04 Ed25519; type 0x06 ML-DSA-44 supported). Witnesses are fed via the <a href="https://c2sp.org/tlog-witness">tlog-witness</a> <code>add-checkpoint</code> protocol with consistency proofs. Freshness is taken from cosignature timestamps: a verifier needs k cosignatures no older than <code>maxAge</code> (default 30 s). The log publishes at most one checkpoint every 10 s; a request logged between checkpoints is completed once the next checkpoint appears. Tiles are served per <a href="https://c2sp.org/tlog-tiles">tlog-tiles</a>.</p>
+<p>Merkle tree: RFC 9162 (<code>leaf = SHA-256(0x00 || entry)</code>, <code>node = SHA-256(0x01 || L || R)</code>), inclusion and consistency proofs per sections 2.1.3 and 2.1.4. The implementation passes the transparency-dev/merkle test vectors and interoperates with golang.org/x/mod/sumdb/note and transparency-dev/formats.</p>
+<h3 id="4-6-receipt">4.6 Receipt</h3>
+<pre><code>Receipt = {request | statement, sig, index, entry, checkpoint, inclusion[]}</code></pre>
+<p>A verifier checks: the signature on the request or statement; that <code>entry.rc</code> commits to it; inclusion of <code>entry</code> at <code>index</code> under the checkpoint root; the log signature; and a quorum of fresh witness cosignatures.</p>
+<h2 id="5-read-protocol">5. Read protocol</h2>
+<ol><li>The agent builds and signs a ReadRequest, builds the Entry and submits it to the log.</li><li>The log appends it; witnesses cosign the next checkpoint only if it is consistent with what they saw before. On conflict they keep both signed checkpoints as evidence.</li><li>The agent obtains the checkpoint and inclusion proof and sends the receipt to each guardian.</li><li>Each guardian checks, in this fixed order: agent signature, timestamp freshness, nonce uniqueness; checkpoint signature and witness quorum; inclusion; that <code>rc</code> matches; that <code>box</code> decrypts under the owner audit key and equals the request; consistency with its previous view of the log; it applies peer forgets from the log (section 7); only then policy: grant, revocation, expiry, scopes, quota, and whether the record was forgotten.</li><li>If all pass, guardian i decrypts its share and seals it to the agent: <code>Seal(enc_pub, share_i, "readmark/v0.1/wrap:" + id + ":" + i)</code>.</li><li>The agent combines t shares into DK and decrypts the record.</li></ol>
+<p>Because the request is logged before policy is evaluated, denied attempts are also visible to the owner.</p>
+<h2 id="6-forget-module">6. Forget module</h2>
+<ul><li>Key tree: GGM. A node seed s has children <code>HMAC-SHA256(s, "L")</code> and <code>HMAC-SHA256(s, "R")</code>. Depth 32 (about 4 billion records).</li><li>A guardian stores a frontier: a set of node seeds whose subtrees cover every live leaf. To forget a leaf it removes the covering node and inserts the siblings along the path down to that leaf. No stored seed then derives the forgotten leaf without inverting HMAC; every other leaf derives exactly the same key as before.</li><li>Cost: frontier size at most (punctures × depth). Measured: 1000 forgets out of 5000 records give 1774 seeds (55 KB); a puncture takes about 8 µs and a key derivation about 4 µs.</li><li>Each guardian punctures its own tree, deletes its share blob, and logs a signed ForgetStatement. The owner receives one receipt per guardian.</li><li>A forget is <strong>complete</strong> only when all n guardians have punctured; while any guardian is offline it is <strong>pending</strong>.</li><li>The promise is "the key no longer exists at honest guardians". Erasure of bits on disk cannot be proven, and an agent that read the record earlier may hold a copy; the log proves that it read.</li></ul>
+<h2 id="7-threshold-forget-attack-found-by-tamarin-and-fix">7. Threshold forget: attack found by Tamarin and fix</h2>
+<p>The first design claimed: "forget holds once n-t+1 guardians have punctured". Tamarin falsified it (<code>F_forget</code>) and found an attack with no compromised party at all (<code>F_attack_no_compromise</code>):</p>
+<ol><li>An agent makes a normal, witnessed read request but collects only guardian 1's share.</li><li>The owner forgets the record at guardians 1 and 2; guardian 3 is offline.</li><li>The agent makes a second witnessed request to guardian 3, gets its share, and combines two shares into DK.</li></ol>
+<p>With static shares, a share released earlier stays useful forever.</p>
+<p><strong>Fix (v0.3).</strong> Before any release, a guardian scans the log from its last synced position, verifies inclusion of every forget entry, and applies every forget signed by one of its peers to its own tree. A forget is complete only at n of n. The attack is reproduced in <code>demo.js</code> scenario 15: without the fix the record opens; with it guardian 3 refuses.</p>
+<p><strong>Precise guarantee.</strong> After a forget is in the log, no request logged later opens the record while fewer than t guardians are compromised. The remaining case is inherent to t = 2: a share obtained before the forget plus one compromised guardian yields DK. This is equivalent to "the agent started reading before the forget", and its request is in the owner's feed. A model of the fixed protocol is in <code>tamarin/readmark_threshold_fix.spthy</code>; its proof run is in progress.</p>
+<p>Other Tamarin results: S1 and T are verified for unbounded records, agents, witnesses and sessions. In the single-Gate model, "the reading agent is in the log" is false because an agent can forward DK; S1 is therefore stated as "a request for that record by some agent is logged".</p>
+<h2 id="8-owner-audit">8. Owner audit</h2>
+<p>The auditor fetches the latest checkpoint from witnesses, not from the log, requests a consistency proof from its previous view, fetches new entries with inclusion proofs, decrypts the <code>box</code> of entries addressed to it and counts the others. It shows a feed: who, which record, purpose, time, outcome, forgets. It raises an alarm when witnesses see different roots for the same size, when the log cannot serve a cosigned entry, or when history is rewritten; it raises a warning when anyone requests a forgotten record. Two log-signed checkpoints with the same size and different roots are a transferable proof of equivocation.</p>
+<h2 id="9-mcp-binding">9. MCP binding</h2>
+<p><code>mnemoward-mcp</code> exposes two tools to an agent: <code>vault_list(tag?)</code> returns IDs, titles and tags without content; <code>vault_read(ids, purpose)</code> runs the read protocol above and returns the text, the log index and a receipt summary. Forget, grants and the feed exist only in the owner CLI.</p>
+<h2 id="10-post-quantum">10. Post-quantum</h2>
+<p>Signatures of the log, witnesses, agents and guardians can be switched to ML-DSA-44 (FIPS 204). A JSON receipt grows from about 1.7 KB to about 31 KB; end-to-end read time stays under 1 ms in process. The threshold and forget layers use only Shamir, HMAC and AES, so they are not affected by quantum attacks. Key wrapping to the agent is still X25519; a hybrid with ML-KEM-768 is planned.</p>
+<h2 id="11-modules-and-roadmap">11. Modules and roadmap</h2>
+<div class="tablewrap"><table><thead><tr><th>Code</th><th>Module</th><th>Question</th><th>Status</th></tr></thead><tbody><tr><td>R</td><td>Read</td><td>who read what</td><td>working</td></tr><tr><td>F</td><td>Forget</td><td>what can no longer be read</td><td>working</td></tr><tr><td>T</td><td>Threshold</td><td>no single key holder</td><td>working</td></tr><tr><td>C</td><td>Consent seal</td><td>who approved the exact request</td><td>designed</td></tr><tr><td>B</td><td>Blind recall</td><td>storage does not learn what was fetched (lattice PIR)</td><td>planned</td></tr><tr><td>X</td><td>Embedding bridge</td><td>search survives a model change (optimal transport)</td><td>planned</td></tr><tr><td>Q</td><td>Recall certificate</td><td>bounded miss rate for retrieval</td><td>planned</td></tr><tr><td>M</td><td>Model receipt</td><td>which model answered (randomised matrix checks)</td><td>planned</td></tr></tbody></table></div>
+<p>Next: v0.3.1 VRF pseudonyms for record IDs (RFC 9381), hybrid X25519 + ML-KEM-768 wrapping, binary receipt format, external witnesses. v0.4: blind recall. Later: an Internet-Draft profiling these receipts for IETF SCITT (<a href="https://datatracker.ietf.org/doc/rfc9943/">RFC 9943</a>).</p>
+<h2 id="12-security-considerations">12. Security considerations</h2>
+<ul><li>Titles returned by <code>vault_list</code> can leak content; use neutral titles until pseudonyms land.</li><li>In the reference vault all guardians may run on one machine; the threshold then protects the protocol logic, not against theft of that machine.</li><li>Until the log is on the Witness Network, its checkpoints are cosigned by local test witnesses and independence is not yet real.</li><li>The read outcome shown in the feed comes from guardian notes; signed outcomes in the log are planned.</li></ul>
+</article>
+<footer>
+  <span>Mnemoward · Apache-2.0</span>
+  <span>Generated from SPEC.md</span>
+</footer>
+</div>
+</body>
+</html>

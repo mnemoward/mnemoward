@@ -1,0 +1,11 @@
+const fs=require('fs');const P=require('../../src/parties');const N=require('../../src/note');
+let t=Date.parse('2026-11-30T10:00:00Z');const clock=()=>t;const origin='mnemoward.org/log/dev';
+const log=new P.Log('m',clock,{origin,minIntervalMs:0});
+const ws=[['w1','ed25519'],['w2','ed25519'],['w3','ml-dsa-44']].map(([n,a])=>new P.Witness(n,clock).enableC2SP({name:'witness.local/'+n,alg:a,logs:[{origin,vkey:log.vkey}]}));
+for(let i=0;i<3;i++)log.submit(Buffer.from('a'+i)); log.checkpoint(ws);
+for(let i=0;i<7;i++)log.submit(Buffer.from('b'+i)); const cp=log.checkpoint(ws);
+const out=process.argv[2];fs.mkdirSync(out,{recursive:true});
+fs.writeFileSync(out+'/checkpoint',cp.note);fs.writeFileSync(out+'/log.vkey',log.vkey);
+fs.writeFileSync(out+'/witness.vkeys',ws.map(w=>w.vkey).join('\n'));
+fs.writeFileSync(out+'/proof.json',JSON.stringify({size1:3,size2:10,root1:log.tree.root(3).toString('base64'),root2:log.tree.root(10).toString('base64'),proof:log.tree.consistencyProof(3,10).map(h=>h.toString('base64')),incl:{idx:4,leaf:require('../../src/merkle').leafHash(Buffer.from('b1')).toString('base64'),proof:log.tree.inclusionProof(4,10).map(h=>h.toString('base64'))}}));
+fs.writeFileSync(out+'/cosigs',String(cp.cosigs.length));console.log(cp.note);

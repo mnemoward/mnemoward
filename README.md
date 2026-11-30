@@ -1,0 +1,91 @@
+# Mnemoward
+
+**No read without a trace.** An AI agent gets the key to your private record only after its read request is in a public log cosigned by independent witnesses. You see every read and every denied attempt, and when you forget a record you get a receipt that its key no longer exists.
+
+Status: experimental prototype (v0.3). Not audited. Do not use for real data yet.
+
+- Specification: [SPEC.md](SPEC.md)
+- Live dev log: <https://mnemoward.org/log/dev/checkpoint> (C2SP checkpoint, tlog-tiles)
+- Formal models: [tamarin/](tamarin/README.md)
+
+## Why
+
+AI assistants now read notes, chats and medical records. Today you cannot check which agent read what and why, or whether a "deleted" record can still be opened. Access logs, where they exist, are kept by the same service that reads the data.
+
+Mnemoward moves the proof out of the reader's hands:
+
+1. **Request.** The agent signs a read request (who, which record, purpose).
+2. **Log.** The request goes into an append-only Merkle log. Witnesses cosign the log only if it never rewrites history.
+3. **Release.** Key guardians (2 of 3) check the logged request, then each releases its share of the record key to the agent.
+4. **Audit.** Your auditor reads the log through the witnesses and shows a feed: who, what, why, when, and what was refused.
+
+Forget: each guardian punctures its key tree so the record's key can no longer be derived, and logs a signed statement. Anyone can verify the receipt with public keys.
+
+## Quick start
+
+Node.js 20+, no dependencies, no network.
+
+```
+node demo.js            # 15 scenarios, exit code 0 if all behave as expected
+bash mcp/demo.sh        # 2-minute MCP demo on test records (PAUSE=2 for screen recording)
+node test.js            # Merkle proofs vs a naive RFC 9162 implementation
+node test_keytree.js    # puncturable key tree
+node test_c2sp.js       # C2SP signed notes, cosignatures, add-checkpoint, RFC 6962 vectors
+node mcp/test_mcp.js    # end-to-end MCP server test
+node bench.js           # 1M-entry log and end-to-end reads
+RM_SIG=ml-dsa-44 bun demo.js   # same with ML-DSA-44 signatures (Bun or Node 24+)
+```
+
+## MCP
+
+`mcp/server.js` is a stdio MCP server. An agent sees two tools:
+
+- `vault_list(tag?)`: record IDs, titles and tags, no content;
+- `vault_read(ids, purpose)`: logged request, 2-of-3 key release, decrypted text plus a receipt summary.
+
+Forget, grants and the feed exist only in the owner CLI:
+
+```
+node mcp/cli.js init
+node mcp/cli.js import ./notes --tag notes
+node mcp/cli.js grant claude-code --scopes notes --max 50 --days 30
+claude mcp add mnemoward -- node "$PWD/mcp/server.js"
+node mcp/cli.js feed          # who, what, why, outcome
+node mcp/cli.js forget <id>   # one receipt per guardian
+node mcp/cli.js verify <receipt.json> --trust trust.json
+```
+
+Environment: `MNEMOWARD_VAULT` (vault directory), `MNEMOWARD_AGENT` (agent name for the server), `MNEMOWARD_LOG` (use a remote Tessera log instead of the local one).
+
+## What is in the box
+
+- `src/merkle.js`: RFC 9162 tree, inclusion and consistency proofs; passes the transparency-dev/merkle vectors.
+- `src/note.js`: C2SP signed note, checkpoint, cosignature/v1 (Ed25519 0x04, ML-DSA-44 0x06), add-checkpoint bodies.
+- `src/keytree.js`: puncturable GGM key tree (depth 32).
+- `src/shamir.js`: Shamir t-of-n over GF(256).
+- `src/parties.js`: log, witness, guardian, threshold gate, agent, auditor, receipt verification.
+- `src/remote.js`: client for a remote Tessera log (tlog-tiles, token-gated writes).
+- `mcp/`: vault with persistent state, owner CLI, MCP server, tests, demo.
+- `deploy/`: configuration of the public dev log (no secrets).
+- `test/interop/`: cross-check against Go reference code (golang.org/x/mod/sumdb/note, transparency-dev/formats).
+
+## Formal verification
+
+Tamarin models cover reads (S1), the threshold (T) and forget (F). S1 and T are verified. Tamarin falsified the first forget claim and found an attack that needs no compromised party: an agent keeps one share from before the forget and later asks the guardian that missed it. The attack is reproduced in `demo.js` scenario 15 and fixed by having guardians apply each other's forgets from the log before any release. The model of the fix is in the repo; its proof run is still in progress. Details in [SPEC.md](SPEC.md) section 7 and [tamarin/](tamarin/README.md).
+
+## Honest limits
+
+- Witnesses on the dev log are local test keys for now. Independent witnesses come once the log joins the Witness Network.
+- The reference vault can run all three guardians on one machine. That checks the protocol, not resistance to theft of that machine.
+- An agent that already read a record may keep a copy. The log proves that it read; cryptography cannot unread.
+- Plaintext that enters a model's context is outside the protocol.
+- Titles are visible to the agent in `vault_list`. Pseudonyms are planned.
+- Key wrapping to the agent is X25519, not yet post-quantum. Shamir, HMAC and AES layers are.
+
+## How this was built
+
+The code, tests, models and documents were written with an AI assistant (Claude). The author reviews, runs and is responsible for them. Please report problems through issues.
+
+## License
+
+Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).

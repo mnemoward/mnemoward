@@ -1,0 +1,29 @@
+mnemoward.org {
+	encode gzip
+	handle_path /log/dev/* {
+		@write {
+			method POST
+			path /add
+			header Authorization "Bearer {$MNEMOWARD_LOG_TOKEN}"
+		}
+		handle @write {
+			reverse_proxy 127.0.0.1:2025
+		}
+		@read method GET HEAD
+		handle @read {
+			header Access-Control-Allow-Origin *
+			reverse_proxy 127.0.0.1:2025
+		}
+		handle {
+			respond "forbidden" 403
+		}
+	}
+	handle {
+		root * /var/www/mnemoward
+		file_server
+	}
+}
+
+mnemoward.com {
+	redir https://mnemoward.org{uri} permanent
+}

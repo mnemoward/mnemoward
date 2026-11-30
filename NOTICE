@@ -1,0 +1,6 @@
+Mnemoward
+Copyright 2026 Alexander Smekhov
+
+This product includes test vectors from transparency-dev/merkle
+(https://github.com/transparency-dev/merkle), Copyright The Transparency-Dev Authors,
+licensed under the Apache License, Version 2.0 (see test/vectors/merkle/).
