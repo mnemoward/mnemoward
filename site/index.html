@@ -4,97 +4,90 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Mnemoward</title>
-<meta name="description" content="An open protocol: AI agents get the key to your private records only after the read is in a witnessed public log. Every read is visible, every forget has a receipt.">
+<meta name="description" content="Mnemoward: an open protocol that makes every read of your personal data by an AI agent visible, and every deletion provable.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&family=IBM+Plex+Mono:wght@400;500&display=swap">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <div class="wrap">
 <nav>
-  <a class="brand" href="./">Mnemoward <span>v0.3</span></a>
+  <a class="brand" href="./">mnemoward</a>
   <ul>
     <li><a href="spec.html">Spec</a></li>
+    <li><a href="https://github.com/mnemoward/mnemoward">Code</a></li>
     <li><a href="/log/dev/checkpoint">Log</a></li>
-    <li><a href="https://github.com/mnemoward">GitHub</a></li>
   </ul>
 </nav>
 
-<div class="hero">
-  <div>
-    <h1>No read without a trace.</h1>
-    <p class="lead">An open protocol for personal data that AI agents read. The key to a record is released only after the read request is in a public log cosigned by independent witnesses. You see every read, and every forget comes with a receipt.</p>
-  </div>
-  <div class="cta">
-    <a class="btn primary" href="spec.html">Read the spec</a>
-    <a class="btn" href="https://github.com/mnemoward">Source on GitHub</a>
-  </div>
-  <div class="note" aria-live="polite">
-    <div class="meta"><span id="cp-status">Dev log checkpoint</span><a href="/log/dev/checkpoint">/log/dev/checkpoint</a></div>
-    <pre id="cp">mnemoward.org/log/dev
+<article class="doc">
+<p class="lead">Mnemoward makes every read of your personal data by an AI agent visible. An agent gets the key to a record only after its request is written to a public log that independent witnesses cosign. Deleting a record destroys its key and leaves a receipt that anyone can check.</p>
+
+<blockquote>Who opened my blood test results last night, and why?</blockquote>
+
+<p>Assistants now read notes, mail and medical records. Where an access log exists at all, the service that reads the data also keeps the log, so it can drop or rewrite entries and you cannot tell. With Mnemoward the log is append-only and cosigned by witnesses you do not have to trust individually, and the key is released only for a request that is already in it. A read that is not in the log cannot happen.</p>
+
+<blockquote>I deleted that note in March. Show me that nobody can open it now.</blockquote>
+
+<p>Record keys come from a puncturable key tree. Forgetting a record removes the one branch that derives its key, keeps every other key unchanged, and logs a signed statement. After that no stored secret can produce the key, so a later request is refused and the refusal is in the log too.</p>
+
+<p>The guarantees are meant to hold against an attacker who controls:</p>
+<ul>
+  <li>the storage that holds the encrypted records;</li>
+  <li>one of the three guardians that each hold a share of every record key;</li>
+  <li>the log operator, including its signing key, as long as enough witnesses stay honest.</li>
+</ul>
+<p>They do not cover an agent that already read a record and kept a copy. The log shows that it did.</p>
+
+<h2 id="feed">What the owner sees</h2>
+<p>Output of the owner's feed after the demo in the repository: one granted read, one refused, one forget, one attempt to read the forgotten record.</p>
+<pre><code>#0  doctor-ai  read pressure.md
+    purpose "check blood pressure trend before visit"
+    -> granted
+#1  doctor-ai  read 2026-11-29.md
+    purpose "context"
+    -> DENIED: outside scope [health], 3 of 3 guardians refused
+#2  owner      forget pressure.md
+    -> receipts from 3 of 3 guardians
+#5  doctor-ai  read pressure.md
+    purpose "one more look"
+    -> DENIED: forgotten, key no longer exists
+WARNING  #5 doctor-ai asked for a forgotten record</code></pre>
+
+<h2 id="log">The log</h2>
+<p>A development log runs at <a href="/log/dev/checkpoint"><code>mnemoward.org/log/dev</code></a> on <a href="https://github.com/transparency-dev/tessera">Tessera</a>. Checkpoints and cosignatures use the <a href="https://c2sp.org/tlog-checkpoint">C2SP</a> formats, the same ones used by the Go checksum database and the <a href="https://witness-network.org/">Witness Network</a>. Entries hold only hashes and data encrypted to the owner.</p>
+<pre class="cp"><code id="cp">mnemoward.org/log/dev
 &lt;tree size&gt;
 &lt;root hash&gt;
 
-— mnemoward.org/log/dev &lt;signature&gt;</pre>
-  </div>
+— mnemoward.org/log/dev &lt;signature&gt;</code></pre>
+<p class="note" id="cp-status">Checkpoint format. The live one loads on mnemoward.org.</p>
+
+<h2 id="status">Status</h2>
+<p>Version 0.3, experimental and not audited. Do not use it for real data yet.</p>
+<dl>
+  <dt>Working</dt><dd>witnessed reads, forget receipts, 2-of-3 guardians, an MCP gateway for assistants, a C2SP-compatible public log, optional ML-DSA-44 signatures.</dd>
+  <dt>In progress</dt><dd>cosigning by the Witness Network.</dd>
+  <dt>Designed</dt><dd>consent seal: the owner signs the exact text of what an agent may do.</dd>
+  <dt>Planned</dt><dd>reads the storage cannot observe (lattice PIR), receipts for which model answered, an Internet-Draft as a SCITT profile.</dd>
+</dl>
+
+<h2 id="analysis">Analysis</h2>
+<p>The read and threshold properties are modelled in <a href="https://tamarin-prover.com/">Tamarin</a>. The first version of the forget property was false: an agent could fetch one key share before a forget and the second from a guardian that missed it. Guardians now apply each other's forgets from the log before releasing anything; the attack and the fix are in <a href="spec.html">the spec</a>, section 7. The Merkle code passes the official RFC 6962 test vectors, and checkpoints cross-verify with the Go reference implementation in both directions.</p>
+
+<h2 id="try">Try it</h2>
+<pre><code>git clone https://github.com/mnemoward/mnemoward
+cd mnemoward
+node demo.js          # 15 scenarios, including attacks
+sh mcp/demo.sh       # the feed above, end to end</code></pre>
+<p>Node 20 or later, no dependencies. To put the gateway in front of an assistant that speaks MCP:</p>
+<pre><code>claude mcp add mnemoward -- node ./mcp/server.js</code></pre>
+
+<h2 id="contact">Contact</h2>
+<p>Written by Alexander Smekhov, with the code produced by an AI model under his review. Questions and bug reports go to <a href="https://github.com/mnemoward/mnemoward/issues">GitHub issues</a>. Apache-2.0.</p>
+</article>
 </div>
 
-<section>
-  <div class="label">The problem</div>
-  <h2>Assistants read your notes and medical records. Nobody can check what they read.</h2>
-  <div class="two">
-    <div><h3>Logs kept by the reader</h3><p>Where an access log exists, the service that reads your data also keeps the log. It can drop or rewrite entries, and you have no way to tell.</p></div>
-    <div><h3>Deletion on trust</h3><p>"Deleted" usually means a flag in a database, plus backups and partner copies. There is nothing you can verify.</p></div>
-  </div>
-</section>
-
-<section>
-  <div class="label">How it works</div>
-  <h2>Four steps, in this order</h2>
-  <ol class="steps">
-    <li><span class="n">01 request</span><h3>The agent signs</h3><p>Who it is, which record, and the purpose.</p></li>
-    <li><span class="n">02 log</span><h3>Witnesses cosign</h3><p>The request enters an append-only Merkle log. Witnesses refuse to sign a log that rewrites history.</p></li>
-    <li><span class="n">03 release</span><h3>2 of 3 guardians</h3><p>Each guardian checks the logged request, then releases its share of the key. One guardian alone cannot open anything.</p></li>
-    <li><span class="n">04 audit</span><h3>You see the feed</h3><p>Who, what, why, when, and every refused attempt, read through the witnesses.</p></li>
-  </ol>
-  <p>Forget: each guardian punctures its key tree so the record's key can no longer be derived, and logs a signed statement. Anyone can check the receipt with public keys.</p>
-</section>
-
-<section>
-  <div class="label">Modules</div>
-  <h2>A small core, everything else plugs into the same log</h2>
-  <div class="tablewrap">
-    <table class="mods">
-      <thead><tr><th>Module</th><th>Answers</th><th>Status</th></tr></thead>
-      <tbody>
-        <tr><td>Read</td><td>Who read what, and why</td><td><span class="pill ok">working</span></td></tr>
-        <tr><td>Forget</td><td>What can no longer be opened</td><td><span class="pill ok">working</span></td></tr>
-        <tr><td>Threshold</td><td>No single key holder</td><td><span class="pill ok">working</span></td></tr>
-        <tr><td>MCP gateway</td><td>Plugs into any MCP-capable assistant</td><td><span class="pill ok">working</span></td></tr>
-        <tr><td>Independent witnesses</td><td>Cosigning by the Witness Network</td><td><span class="pill wip">in progress</span></td></tr>
-        <tr><td>Consent seal</td><td>Who approved the exact request</td><td><span class="pill plan">designed</span></td></tr>
-        <tr><td>Blind recall</td><td>Storage does not learn what was fetched</td><td><span class="pill plan">planned</span></td></tr>
-        <tr><td>Model receipt</td><td>Which model produced the answer</td><td><span class="pill plan">planned</span></td></tr>
-      </tbody>
-    </table>
-  </div>
-</section>
-
-<section>
-  <div class="label">Checked</div>
-  <h2>Tested against references, modelled in Tamarin</h2>
-  <div class="two">
-    <div><h3>Standard formats</h3><p>Checkpoints and cosignatures follow C2SP, the format used by the Go checksum database and the Witness Network. The Merkle code passes the official RFC 6962 vectors and cross-verifies with the Go reference implementation.</p></div>
-    <div><h3>An attack found and fixed</h3><p>Tamarin falsified our first forget claim: an agent could keep one key share from before the forget and ask a guardian that missed it. Guardians now apply each other's forgets from the log first. The details are in the spec.</p></div>
-  </div>
-  <p>Experimental prototype. Not audited. Do not use for real data yet.</p>
-</section>
-
-<footer>
-  <span>Mnemoward · Apache-2.0</span>
-  <span><a href="spec.html">Spec</a> · <a href="/log/dev/checkpoint">Log</a> · <a href="https://github.com/mnemoward">GitHub</a></span>
-</footer>
-</div>
 <script>
 (async () => {
   const out = document.getElementById('cp'), st = document.getElementById('cp-status');
@@ -104,10 +97,8 @@
     const t = await r.text();
     if (!t.startsWith('mnemoward.org/log/dev\n')) throw new Error('unexpected');
     out.textContent = t.trim();
-    st.innerHTML = '<span class="live">Live checkpoint</span> · ' + t.split('\n')[1] + ' entries';
-  } catch (e) {
-    st.textContent = 'Dev log checkpoint (format)';
-  }
+    st.textContent = 'Fetched just now: ' + t.split('\n')[1] + ' entries.';
+  } catch (e) {}
 })();
 </script>
 </body>
