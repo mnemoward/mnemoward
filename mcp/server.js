@@ -58,7 +58,7 @@ function handle(msg) {
     case 'initialize':
       return { protocolVersion: (params && params.protocolVersion) || PROTOCOL,
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: 'mnemoward', version: '0.1.0' },
+        serverInfo: { name: 'mnemoward', version: '0.3.0' },
         instructions: 'Owner records behind a witnessed read log. List titles with vault_list, read with vault_read and a truthful purpose.' };
     case 'ping': return {};
     case 'tools/list': return { tools: TOOLS };

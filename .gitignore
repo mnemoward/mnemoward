@@ -3,3 +3,4 @@ vault/
 *.token
 .DS_Store
 node_modules/
+site/llms-full.txt

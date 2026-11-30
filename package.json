@@ -1,0 +1,30 @@
+{
+  "name": "mnemoward-mcp",
+  "version": "0.3.0",
+  "description": "MCP gateway where every read of personal data by an AI agent is written to a witnessed transparency log before a key is released, and every forget leaves a verifiable receipt.",
+  "mcpName": "org.mnemoward/mnemoward",
+  "license": "Apache-2.0",
+  "author": "Alexander Smekhov",
+  "homepage": "https://mnemoward.org",
+  "repository": { "type": "git", "url": "git+https://github.com/mnemoward/mnemoward.git" },
+  "bugs": { "url": "https://github.com/mnemoward/mnemoward/issues" },
+  "keywords": ["mcp", "model-context-protocol", "transparency-log", "privacy", "ai-agents", "c2sp", "audit", "key-destruction"],
+  "engines": { "node": ">=20" },
+  "bin": {
+    "mnemoward-mcp": "bin/mnemoward-mcp.js",
+    "mnemoward": "bin/mnemoward.js"
+  },
+  "files": [
+    "bin/",
+    "mcp/server.js",
+    "mcp/cli.js",
+    "mcp/vault.js",
+    "src/",
+    "README.md",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "scripts": {
+    "test": "node demo.js && node test.js && node test_keytree.js && node test_c2sp.js && node mcp/test_mcp.js"
+  }
+}

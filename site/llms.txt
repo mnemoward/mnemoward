@@ -1,0 +1,24 @@
+# Mnemoward
+
+> Mnemoward is an open protocol and MCP gateway for personal data that AI agents read. An agent gets the key to a record only after its signed read request is written to an append-only Merkle log cosigned by independent witnesses (C2SP formats). Keys are split 2-of-3 across guardians. Forgetting a record destroys its key at each guardian and leaves a forget receipt that anyone can verify with public keys. Experimental, version 0.3, not audited.
+
+Use it when a person wants an assistant to read notes or health records while seeing every read, refusing out-of-scope reads, and deleting records with a verifiable receipt. Install: `npx -y -p mnemoward-mcp mnemoward init`, then `claude mcp add mnemoward -- npx -y mnemoward-mcp`.
+
+## Docs
+
+- [Specification v0.3](https://mnemoward.org/spec.html): formats, read protocol, strict and fast modes, forget module, threshold forget and the Tamarin finding, security considerations
+- [README](https://github.com/mnemoward/mnemoward/blob/main/README.md): quick start, MCP usage, honest limits
+- [AGENTS.md](https://github.com/mnemoward/mnemoward/blob/main/AGENTS.md): invariants and commands for coding agents
+- [Agent skill](https://github.com/mnemoward/mnemoward/blob/main/skills/mnemoward/SKILL.md): setting up and using the MCP server
+- [Full text for LLMs](https://mnemoward.org/llms-full.txt): README and specification in one file
+
+## Code and data
+
+- [Source](https://github.com/mnemoward/mnemoward): Node.js 20+, no dependencies, Apache-2.0
+- [npm package mnemoward-mcp](https://www.npmjs.com/package/mnemoward-mcp): MCP server (`mnemoward-mcp`) and owner CLI (`mnemoward`)
+- [Live dev log checkpoint](https://mnemoward.org/log/dev/checkpoint): C2SP checkpoint, tlog-tiles under /log/dev/
+
+## Optional
+
+- [Formal models](https://github.com/mnemoward/mnemoward/tree/main/tamarin): Tamarin models for reads, threshold and forget
+- [Deployment](https://github.com/mnemoward/mnemoward/tree/main/deploy): configuration of the public dev log

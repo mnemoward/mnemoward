@@ -1,0 +1,36 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "org.mnemoward/mnemoward",
+  "title": "Mnemoward",
+  "description": "Agent reads of personal records are logged with witnesses before a key is released.",
+  "repository": {
+    "url": "https://github.com/mnemoward/mnemoward",
+    "source": "github"
+  },
+  "websiteUrl": "https://mnemoward.org",
+  "version": "0.3.0",
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "mnemoward-mcp",
+      "version": "0.3.0",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "MNEMOWARD_VAULT",
+          "description": "Vault directory (default ~/.mnemoward/vault). Create it first with: npx -p mnemoward-mcp mnemoward init",
+          "isRequired": false,
+          "format": "string"
+        },
+        {
+          "name": "MNEMOWARD_AGENT",
+          "description": "Agent name the owner granted access to (default claude-code)",
+          "isRequired": false,
+          "format": "string"
+        }
+      ]
+    }
+  ]
+}
