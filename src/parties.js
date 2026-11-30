@@ -90,6 +90,15 @@ class Log {
     if (now - this.lastCpAt < this.minIntervalMs) return { pending: true, readyAt: this.lastCpAt + this.minIntervalMs };
     return this.checkpoint(witnesses);
   }
+  // Fast mode: a checkpoint signed by the log alone, published at once, with
+  // no witness cosignatures. Witnesses cosign later on the normal cadence.
+  logCheckpointFor(index) {
+    if (index >= this.tree.size) return { pending: true, readyAt: this.clock() + 250 };
+    if (!this.origin) return { ...this.head(), cosigs: [], logOnly: true };
+    const size = this.tree.size, root = this.tree.root();
+    const note = Note.signNote(Note.formatCheckpoint({ origin: this.origin, size, root }), [this.noteKey]);
+    return { format: 'c2sp', note, cosigs: [], logOnly: true, body: { origin: this.origin, size, root: C.b64(root) } };
+  }
   inclusion(index, size) {
     if (size > this.tree.size) throw new Error('log cannot prove size ' + size);
     return this.tree.inclusionProof(index, size).map(C.b64);
@@ -291,9 +300,15 @@ class Gate {
   // mode 'single': this Gate holds whole record keys (v0.1/v0.2).
   // mode 'share': this Gate is guardian #index of a ThresholdGate and holds
   // only a key that opens its Shamir share of each record key (v0.3).
-  constructor({ clock, store, log, trust, audit, mode = 'single', index = 0, name = 'gate' }) {
+  // readMode 'strict': release only on a checkpoint with k fresh witness
+  // cosignatures. 'fast': a log-signed checkpoint is enough; the release is
+  // remembered in `unwitnessed` until the owner's auditor sees witnesses
+  // cosign a consistent checkpoint that covers it (Auditor.checkFast).
+  constructor({ clock, store, log, trust, audit, mode = 'single', index = 0, name = 'gate', readMode = 'strict' }) {
     this.clock = clock; this.store = store; this.log = log; this.trust = trust;
     this.mode = mode; this.index = index; this.name = name; this.online = true;
+    this.readMode = readMode;
+    this.unwitnessed = [];            // fast releases waiting for witnesses: { index, size, root, at }
     this.peers = [];                  // other guardians' signing keys (share mode)
     this.synced = 0;                  // log entries already scanned for peers' forgets
     this.syncForgets = true;          // v0.3 fix found by Tamarin; false only to show the attack
@@ -343,10 +358,12 @@ class Gate {
   toJSON() {
     return { mode: this.mode, index: this.index, name: this.name, peers: this.peers, synced: this.synced,
       keys: this.keys, leafOf: [...this.leafOf], nextLeaf: this.nextLeaf, forgotten: [...this.forgotten],
-      sig: this.sig, catalog: [...this.catalog], grants: [...this.grants], nonces: [...this.nonces], view: this.view };
+      sig: this.sig, catalog: [...this.catalog], grants: [...this.grants], nonces: [...this.nonces], view: this.view,
+      readMode: this.readMode, unwitnessed: this.unwitnessed };
   }
   static fromJSON(j, { clock, store, log, trust, audit }) {
-    const g = new Gate({ clock, store, log, trust, audit, mode: j.mode, index: j.index, name: j.name });
+    const g = new Gate({ clock, store, log, trust, audit, mode: j.mode, index: j.index, name: j.name, readMode: j.readMode || 'strict' });
+    g.unwitnessed = j.unwitnessed || [];
     Object.assign(g, { peers: j.peers, synced: j.synced, nextLeaf: j.nextLeaf, view: j.view });
     g.keys = KeyTree.fromJSON(j.keys);
     g.leafOf = new Map(j.leafOf); g.forgotten = new Set(j.forgotten);
@@ -405,7 +422,8 @@ class Gate {
     if (Math.abs(now - request.ts) > 60_000) return deny('stale request');
     if (this.nonces.has(request.nonce)) return deny('replay: nonce already used');
     // 2. the request is logged in a witnessed checkpoint
-    const cpErr = verifyCheckpoint(checkpoint, this.trust, now);
+    const strictErr = verifyCheckpoint(checkpoint, this.trust, now);
+    const cpErr = this.readMode === 'fast' && strictErr ? verifyCheckpoint(checkpoint, { ...this.trust, k: 0 }, now) : strictErr;
     if (cpErr) return deny('checkpoint: ' + cpErr);
     const entryBytes = Buffer.from(entry);
     const { body } = checkpoint;
@@ -453,6 +471,7 @@ class Gate {
     }
     if (g.used + request.ids.length > g.maxReads) return deny('quota exceeded');
     g.used += request.ids.length;
+    if (strictErr) this.unwitnessed.push({ index, size: body.size, root: body.root, at: now });
     const keys = {};
     for (const id of request.ids) keys[id] = C.sealTo(g.encPub, this.payload(id), INFO_WRAP + ':' + id + ':' + this.index);
     return { ok: true, keys, index: this.index };
@@ -465,14 +484,15 @@ class Gate {
 // puncturable leaf key. Each guardian checks the logged receipt on its own and
 // seals only its share to the agent. Any t shares rebuild DK on the agent side.
 class ThresholdGate {
-  constructor({ clock, store, log, trust, t = 2, n = 3 }) {
+  constructor({ clock, store, log, trust, t = 2, n = 3, mode = 'strict' }) {
     this.t = t; this.n = n; this.store = store;
     this.audit = C.encKeypair();
     this.guardians = Array.from({ length: n }, (_, i) =>
-      new Gate({ clock, store, log, trust, audit: this.audit, mode: 'share', index: i + 1, name: 'guardian' + (i + 1) }));
+      new Gate({ clock, store, log, trust, audit: this.audit, mode: 'share', index: i + 1, name: 'guardian' + (i + 1), readMode: mode }));
     for (const g of this.guardians) g.peers = this.guardians.filter((x) => x !== g).map((x) => x.pub);
   }
   get auditPub() { return this.audit.pub; }
+  get mode() { return this.guardians[0].readMode; }
   set log(l) { for (const g of this.guardians) g.log = l; }
   put(id, tags, text) {
     const dk = crypto.randomBytes(32);
@@ -531,19 +551,21 @@ class Agent {
   get pub() { return this.sig.pub; }
 
   // Full read: log the request, get a witnessed checkpoint, ask the gate, decrypt.
-  read({ ids, purpose, log, witnesses, gate, store, auditPub }) {
-    const receipt = this.request({ ids, purpose, log, witnesses, auditPub });
+  read({ ids, purpose, log, witnesses, gate, store, auditPub, mode }) {
+    const receipt = this.request({ ids, purpose, log, witnesses, auditPub, mode });
     return this.finish({ receipt, ids, gate, store });
   }
   // Build, log and get a witnessed checkpoint for a read request.
-  request({ ids, purpose, log, witnesses, auditPub }) {
+  request({ ids, purpose, log, witnesses, auditPub, mode = 'strict' }) {
     const request = { v: 'rm0.1/read', agent: this.pub, name: this.name, ids, purpose,
       ts: this.clock(), nonce: C.b64(crypto.randomBytes(16)), log: log.pub };
     const reqSig = this.sig.sign(request);
     const inner = Buffer.from(C.canon({ request, reqSig }));
     const entry = Buffer.from(C.canon({ v: 'rm0.1/entry', rc: C.b64(sha(inner)), box: C.sealTo(auditPub, inner, INFO_AUDIT) }));
     const index = log.submit(entry);
-    return attachCheckpoint({ request, reqSig, index, entry: entry.toString() }, log, witnesses);
+    const partial = { request, reqSig, index, entry: entry.toString() };
+    if (mode === 'fast') partial.mode = 'fast';
+    return attachCheckpoint(partial, log, witnesses);
   }
   finish({ receipt, ids, gate, store }) {
     if (receipt.pending) return { ok: false, pending: true, why: 'waiting for the next checkpoint', readyAt: receipt.readyAt, receipt };
@@ -566,13 +588,20 @@ class Agent {
 // Add a witnessed checkpoint and inclusion proof to a logged entry. With a
 // batching log this can return { ...partial, pending: true, readyAt }; call
 // completeReceipt(partial, log, witnesses) after readyAt.
+// A fast receipt carries a log-only checkpoint; witnessReceipt() later swaps
+// in a witnessed one so that third parties can verify it.
 function attachCheckpoint(partial, log, witnesses) {
-  const checkpoint = log.checkpointFor ? log.checkpointFor(partial.index, witnesses) : log.checkpoint(witnesses);
+  const checkpoint = partial.mode === 'fast' && log.logCheckpointFor ? log.logCheckpointFor(partial.index)
+    : log.checkpointFor ? log.checkpointFor(partial.index, witnesses) : log.checkpoint(witnesses);
   if (checkpoint.pending) return { ...partial, pending: true, readyAt: checkpoint.readyAt };
   const { pending, readyAt, ...rest } = partial;
   return { ...rest, checkpoint, inclusion: log.inclusion(partial.index, checkpoint.body.size) };
 }
 const completeReceipt = (partial, log, witnesses) => attachCheckpoint(partial, log, witnesses);
+const witnessReceipt = (receipt, log, witnesses) => {
+  const { mode, checkpoint, inclusion, ...rest } = receipt;
+  return attachCheckpoint(rest, log, witnesses);
+};
 
 // Anyone (regulator, counterparty) can check a receipt with public keys only.
 function verifyReceipt(receipt, trust, now) {
@@ -650,7 +679,34 @@ class Auditor {
     this.size = size; this.root = root;
     return { ok: true, added: added.length };
   }
+  // Fast mode: every key released on a log-only checkpoint must later be
+  // covered by a witnessed checkpoint that is consistent with it. Run after
+  // sync(). Confirmed releases are removed from the guardians' lists.
+  checkFast(gates, log, now, graceMs = 60_000) {
+    const out = { confirmed: 0, pending: 0, warnings: [], alarms: [] };
+    for (const g of gates) {
+      const keep = [];
+      for (const u of g.unwitnessed) {
+        if (this.size >= u.size && this.root) {
+          let ok;
+          if (this.size === u.size) ok = this.root === u.root;
+          else {
+            try { ok = verifyConsistency(u.size, this.size, C.unb64(u.root), C.unb64(this.root), log.consistency(u.size, this.size).map(C.unb64)); }
+            catch { ok = false; }
+          }
+          if (ok) { out.confirmed++; continue; }
+          out.alarms.push(`${g.name} released on log #${u.index} using a checkpoint the witnesses never saw: split view`);
+          continue;
+        }
+        keep.push(u);
+        if (now - u.at > graceMs) out.warnings.push(`${g.name}: fast release on log #${u.index} still not witnessed after ${Math.round((now - u.at) / 1000)} s`);
+        else out.pending++;
+      }
+      g.unwitnessed = keep;
+    }
+    return out;
+  }
 }
 
 module.exports = { Log, Witness, Store, Gate, ThresholdGate, Agent, Auditor, verifyCheckpoint, verifyC2SPCheckpoint,
-  verifyReceipt, verifyForgetReceipt, completeReceipt };
+  verifyReceipt, verifyForgetReceipt, completeReceipt, witnessReceipt };

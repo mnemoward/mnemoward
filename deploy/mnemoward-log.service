@@ -6,7 +6,7 @@ Wants=network-online.target
 [Service]
 User=tessera
 Group=tessera
-ExecStart=/usr/local/bin/tessera-posix --storage_dir=/var/lib/mnemoward/log --listen=127.0.0.1:2025 --private_key=/etc/mnemoward/log.key --checkpoint_interval=10s --antispam=true
+ExecStart=/usr/local/bin/tessera-posix --storage_dir=/var/lib/mnemoward/log --listen=127.0.0.1:2025 --private_key=/etc/mnemoward/log.key --checkpoint_interval=1s --antispam=true
 Restart=always
 RestartSec=3
 NoNewPrivileges=true

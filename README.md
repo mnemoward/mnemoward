@@ -32,8 +32,10 @@ node test.js            # Merkle proofs vs a naive RFC 9162 implementation
 node test_keytree.js    # puncturable key tree
 node test_c2sp.js       # C2SP signed notes, cosignatures, add-checkpoint, RFC 6962 vectors
 node mcp/test_mcp.js    # end-to-end MCP server test
+node test_fast.js       # read modes: strict and fast, split view caught by the auditor
 node bench.js           # 1M-entry log and end-to-end reads
 RM_SIG=ml-dsa-44 bun demo.js   # same with ML-DSA-44 signatures (Bun or Node 24+)
+MNEMOWARD_LOG=... MNEMOWARD_LOG_TOKEN=... node bench_remote.js   # latency against a live log, strict vs fast
 ```
 
 ## MCP
@@ -57,6 +59,8 @@ node mcp/cli.js verify <receipt.json> --trust trust.json
 
 Environment: `MNEMOWARD_VAULT` (vault directory), `MNEMOWARD_AGENT` (agent name for the server), `MNEMOWARD_LOG` (use a remote Tessera log instead of the local one).
 
+Read modes: by default a guardian releases a key only on a checkpoint that witnesses cosigned (strict). `MNEMOWARD_MODE=fast` at `init` lets guardians release on a log-signed checkpoint and has the owner's feed check witness cosigning afterwards; it detects a hidden read instead of preventing it. See SPEC section 5.1.
+
 ## What is in the box
 
 - `src/merkle.js`: RFC 9162 tree, inclusion and consistency proofs; passes the transparency-dev/merkle vectors.
@@ -79,6 +83,8 @@ Tamarin models cover reads (S1), the threshold (T) and forget (F). S1 and T are 
 - The reference vault can run all three guardians on one machine. That checks the protocol, not resistance to theft of that machine.
 - An agent that already read a record may keep a copy. The log proves that it read; cryptography cannot unread.
 - Plaintext that enters a model's context is outside the protocol.
+- The purpose in a request is signed and shown to the owner, but it is the agent's statement. It does not prove how the data was actually used.
+- A forget receipt shows that guardians following the protocol destroyed their key material. It cannot prove that no copy of the key or the text exists anywhere else.
 - Titles are visible to the agent in `vault_list`. Pseudonyms are planned.
 - Key wrapping to the agent is X25519, not yet post-quantum. Shamir, HMAC and AES layers are.
 

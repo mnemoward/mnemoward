@@ -5,7 +5,7 @@ Configuration for the public dev log at `https://mnemoward.org/log/dev` (origin 
 ## Components
 
 - `mnemoward-log.service`: Tessera POSIX (`cmd/conformance/posix`, commit in `TESSERA_COMMIT`) on 127.0.0.1:2025, data in `/var/lib/mnemoward/log`, user `tessera`.
-- `tessera-posix-interval.patch`: adds `--checkpoint_interval`. A new checkpoint is published at most once every 10 seconds (upstream default is 1 s).
+- `tessera-posix-interval.patch`: adds `--checkpoint_interval`. The service runs with 1 s (the upstream default) since 01.12.2026; it ran with 10 s before. Witness cosigning has its own cadence: the client calls add-checkpoint at most once every 10 s (`witnessMinIntervalMs` in `src/remote.js`), which is the rate promised to the Witness Network.
 - `mwkeygen.go`: generates the log's Ed25519 note key on the server (golang.org/x/mod/sumdb/note). The private key stays on the server (`/etc/mnemoward/log.key`, mode 600).
 - `Caddyfile`: HTTPS via Let's Encrypt; the site from `site/` is served from `/var/www/mnemoward`; GET under `/log/dev/` (checkpoint, tile, tile/entries) with CORS `*`; `POST /log/dev/add` only with `Authorization: Bearer <token>`, everything else gets 403. The token is read from an environment file on the server.
 - Host hardening: ufw (22, 80, 443), unattended-upgrades, SSH keys only.

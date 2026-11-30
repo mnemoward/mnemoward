@@ -1,4 +1,4 @@
-# Mnemoward v0.3: witnessed reads and provable forgetting for personal data
+# Mnemoward v0.3: witnessed reads and verifiable key destruction for personal data
 
 Status: draft, December 2026. Experimental. Not reviewed. Do not use for real data yet.
 
@@ -18,7 +18,7 @@ Prior art: accountable decryption (Ryan 2017, [formalisation 2023](https://eprin
 - **Non-repudiation.** Every read and denied attempt is signed by the agent and logged.
 - **Public verification.** Anyone can check read and forget receipts with public keys only.
 
-Not provided: preventing an agent from copying what it already read (copying is attributed, not prevented); control over plaintext once it enters a model's context; real-time detection (the auditor syncs periodically, as in CT); hiding which record IDs are requested from the storage operator (planned: private information retrieval).
+Not provided: proof of how data was used (the purpose is signed and visible to the owner, but it is a statement, not evidence of what the agent did with the data); preventing an agent from copying what it already read (copying is attributed, not prevented); control over plaintext once it enters a model's context; real-time detection (the auditor syncs periodically, as in CT); hiding which record IDs are requested from the storage operator (planned: private information retrieval).
 
 ## 3. Parties
 
@@ -104,6 +104,24 @@ A verifier checks: the signature on the request or statement; that `entry.rc` co
 6. The agent combines t shares into DK and decrypts the record.
 
 Because the request is logged before policy is evaluated, denied attempts are also visible to the owner.
+
+### 5.1 Read modes: strict and fast
+
+Guardians run in one of two modes, chosen by the owner.
+
+- **strict** (default). A guardian releases its share only on a checkpoint with k fresh witness cosignatures. Witnesses are asked to cosign at most once per 10 s (the rate agreed with the Witness Network), so a burst of reads waits for the next cosigning round.
+- **fast**. A guardian also accepts a checkpoint signed by the log alone, as long as the request is included in it and every other check passes. It records the release (log index, checkpoint size and root) as *unwitnessed*. The owner's auditor later fetches the witnessed view and, for every unwitnessed release, checks a consistency proof from the release checkpoint to a witnessed checkpoint that covers it. A consistent one confirms the release; an inconsistent one is an alarm (the log showed the guardian a split view); no witnessed checkpoint within a grace period (60 s by default) is a warning.
+
+Trade-off. Strict prevents a read that witnesses never saw. Fast only detects it afterwards: a log operator that equivocates can get a key released for a request the public log never shows, and the owner learns this at the next audit, together with transferable evidence (two log-signed checkpoints that are not consistent). Fast never weakens policy, forget or the threshold: scopes, revocation and forgotten records are checked the same way, and fewer than t compromised guardians still cannot release anything. A fast receipt carries a log-only checkpoint; it becomes verifiable by third parties once `witnessReceipt` swaps in a witnessed checkpoint.
+
+Measured against the live log (Tessera in Frankfurt, client in Cyprus, median of 5 reads, 1 December 2026):
+
+| Reads | strict | fast |
+|---|---|---|
+| 12 s apart | 1.35 s | 1.27 s |
+| every 2 s | 8.2 s | 1.27 s |
+
+Most of the remaining 1.3 s is the log's own sequencing (it integrates new entries once a second) and one round trip. Before this change the client opened a new process and TLS connection per HTTP request and the log published once per 10 s; reads then took 2.8 s when spaced and 9.6 s in bursts.
 
 ## 6. Forget module
 

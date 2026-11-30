@@ -7,10 +7,10 @@
 // rebuild every proof from static files. The log key never leaves the server;
 // we only hold its vkey and check every checkpoint against it.
 //
-// HTTP is synchronous here (a short child process per request) because the
-// protocol code is synchronous. Fine for a prototype, not for heavy load.
+// HTTP is synchronous here because the protocol code is synchronous: one
+// worker thread keeps a keep-alive HTTPS connection and the caller blocks on
+// Atomics.wait until the answer arrives (no new process or TLS per request).
 'use strict';
-const { spawnSync } = require('child_process');
 const C = require('./crypto');
 const Note = require('./note');
 const { MerkleTree, verifyConsistency, leafHash, sha } = require('./merkle');
@@ -21,36 +21,58 @@ const KNOWN_LOGS = {
   'https://mnemoward.org/log/dev': 'mnemoward.org/log/dev+c8ef29ae+AbXhBnIL2KlmZp50+RePY+FkzfWk/X+P9SCUDxS06igZ',
 };
 
-// Child-process HTTP helper. MNEMOWARD_RESOLVE="host:ip,host2:ip2" pins DNS
-// like curl --resolve (useful while a fresh domain is still negatively cached).
-const FETCH = `
-const chunks = []; process.stdin.on('data', (c) => chunks.push(c)); process.stdin.on('end', () => {
-  const q = JSON.parse(Buffer.concat(chunks).toString());
-  const u = new URL(q.url);
-  const mod = require(u.protocol === 'https:' ? 'https' : 'http');
-  const pin = q.resolve[u.hostname];
-  const lookup = pin ? (h, o, cb) => (o && o.all ? cb(null, [{ address: pin, family: 4 }]) : cb(null, pin, 4)) : undefined;
-  const body = q.body ? Buffer.from(q.body, 'base64') : null;
-  const headers = { ...q.headers, ...(body ? { 'content-length': body.length } : {}) };
-  const req = mod.request(u, { method: q.method, headers, lookup, timeout: q.timeout }, (res) => {
-    const out = []; res.on('data', (c) => out.push(c));
-    res.on('end', () => process.stdout.write(JSON.stringify({ status: res.statusCode, body: Buffer.concat(out).toString('base64') })));
-  });
-  req.on('timeout', () => req.destroy(new Error('timeout')));
-  req.on('error', (e) => process.stdout.write(JSON.stringify({ error: String(e && e.message || e) })));
-  if (body) req.write(body);
-  req.end();
-});`;
-
+// MNEMOWARD_RESOLVE="host:ip,host2:ip2" pins DNS like curl --resolve (useful
+// while a fresh domain is still negatively cached).
 const RESOLVE = Object.fromEntries((process.env.MNEMOWARD_RESOLVE || '').split(',').filter(Boolean).map((p) => p.split(':')));
 
+const WORKER = `
+const { workerData, parentPort } = require('worker_threads');
+const https = require('https'), http = require('http');
+const { flag, port, resolve } = workerData;
+const agents = { 'https:': new https.Agent({ keepAlive: true, maxSockets: 4 }), 'http:': new http.Agent({ keepAlive: true, maxSockets: 4 }) };
+const done = (msg) => { port.postMessage(msg); Atomics.store(flag, 0, 1); Atomics.notify(flag, 0); };
+parentPort.on('message', (q) => {
+  try {
+    const u = new URL(q.url);
+    const mod = u.protocol === 'https:' ? https : http;
+    const pin = resolve[u.hostname];
+    const lookup = pin ? (h, o, cb) => (o && o.all ? cb(null, [{ address: pin, family: 4 }]) : cb(null, pin, 4)) : undefined;
+    const body = q.body ? Buffer.from(q.body) : null;
+    const headers = { ...q.headers, ...(body ? { 'content-length': body.length } : {}) };
+    const req = mod.request(u, { method: q.method, headers, lookup, agent: agents[u.protocol], timeout: q.timeout }, (res) => {
+      const out = []; res.on('data', (c) => out.push(c));
+      res.on('end', () => done({ status: res.statusCode, body: Buffer.concat(out) }));
+    });
+    req.on('timeout', () => req.destroy(new Error('timeout')));
+    req.on('error', (e) => done({ error: String(e && e.message || e) }));
+    if (body) req.write(body);
+    req.end();
+  } catch (e) { done({ error: String(e && e.message || e) }); }
+});`;
+
+let W = null;
+function worker() {
+  if (W) return W;
+  const { Worker, MessageChannel } = require('worker_threads');
+  const flag = new Int32Array(new SharedArrayBuffer(4));
+  const { port1, port2 } = new MessageChannel();
+  const w = new Worker(WORKER, { eval: true, workerData: { flag, port: port2, resolve: RESOLVE }, transferList: [port2] });
+  w.unref(); port1.unref();
+  W = { w, flag, port: port1 };
+  return W;
+}
+
 function httpSync(method, url, { headers = {}, body = null, timeout = 20_000 } = {}) {
-  const input = JSON.stringify({ method, url, headers, body: body ? Buffer.from(body).toString('base64') : null, timeout, resolve: RESOLVE });
-  const r = spawnSync(process.execPath, ['-e', FETCH], { input, maxBuffer: 64 << 20, timeout: timeout + 5000 });
-  if (r.status !== 0 && !r.stdout.length) throw new Error('http helper failed: ' + (r.stderr || '').toString().slice(0, 200));
-  const out = JSON.parse(r.stdout.toString());
+  const { receiveMessageOnPort } = require('worker_threads');
+  const { w, flag, port } = worker();
+  Atomics.store(flag, 0, 0);
+  w.postMessage({ method, url, headers, body: body ? Buffer.from(body) : null, timeout });
+  if (Atomics.wait(flag, 0, 0, timeout + 5000) === 'timed-out') throw new Error(`${method} ${url}: no answer`);
+  const m = receiveMessageOnPort(port);
+  if (!m) throw new Error(`${method} ${url}: lost answer`);
+  const out = m.message;
   if (out.error) throw new Error(`${method} ${url}: ${out.error}`);
-  return { status: out.status, body: Buffer.from(out.body, 'base64') };
+  return { status: out.status, body: Buffer.from(out.body) };
 }
 
 // tlog-tiles index path: 1234067 -> x001/x234/067
@@ -62,7 +84,7 @@ function tilePath(n) {
 }
 
 class RemoteLog {
-  constructor({ url, vkey, token = null, clock, pollMs = 2000 }) {
+  constructor({ url, vkey, token = null, clock, pollMs = 500, witnessMinIntervalMs = 10_000 }) {
     this.url = url.replace(/\/+$/, '');
     this.vkey = vkey || KNOWN_LOGS[this.url];
     if (!this.vkey) throw new Error('no trusted vkey for ' + this.url);
@@ -72,6 +94,7 @@ class RemoteLog {
     this.token = token;
     this.clock = clock;
     this.pollMs = pollMs;
+    this.witnessMinIntervalMs = witnessMinIntervalMs; // add-checkpoint to witnesses at most this often
     this.witnessOld = new Map();
     this.lastCp = null; this.lastCpAt = -Infinity;
     this.head = null;            // latest verified remote checkpoint { size, root, note }
@@ -223,12 +246,23 @@ class RemoteLog {
     this.lastCp = cp; this.lastCpAt = this.clock();
     return cp;
   }
-  // Batching lives on the server (Tessera publishes a checkpoint every 10 s).
+  // The server publishes a log-signed checkpoint about once a second; we ask
+  // witnesses to cosign at most once per witnessMinIntervalMs (10 s), which is
+  // the rate promised to the Witness Network.
   checkpointFor(index, witnesses) {
     if (this.lastCp && this.lastCp.body.size > index) return this.lastCp;
     const head = this.fetchCheckpoint();
-    if (head.size > index) return this.checkpoint(witnesses);
-    return { pending: true, readyAt: this.clock() + this.pollMs };
+    if (head.size <= index) return { pending: true, readyAt: this.clock() + this.pollMs };
+    const next = this.lastCpAt + this.witnessMinIntervalMs;
+    if (this.clock() < next) return { pending: true, readyAt: next };
+    return this.checkpoint(witnesses);
+  }
+  // Fast mode: the server's own checkpoint, signed by the log key only.
+  logCheckpointFor(index) {
+    const head = this.fetchCheckpoint();
+    if (head.size <= index) return { pending: true, readyAt: this.clock() + this.pollMs };
+    return { format: 'c2sp', note: head.note, cosigs: [], logOnly: true,
+      body: { origin: this.origin, size: head.size, root: C.b64(head.root) } };
   }
 
   toJSON() {

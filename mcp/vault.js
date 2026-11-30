@@ -70,7 +70,10 @@ function init() {
   }
   const trust = trustOf(log, witnesses);
   const store = new Store();
-  const tg = new ThresholdGate({ clock, store, log, trust, t: 2, n: 3 });
+  // MNEMOWARD_MODE=fast at init: release keys on a log-signed checkpoint and
+  // check witness cosigning afterwards (see SPEC, read modes).
+  const mode = process.env.MNEMOWARD_MODE === 'fast' ? 'fast' : 'strict';
+  const tg = new ThresholdGate({ clock, store, log, trust, t: 2, n: 3, mode });
   const ctx = { log, witnesses, trust, store, tg, index: new Map(), outcomes: new Map() };
   save(ctx);
   return ctx;
@@ -172,7 +175,8 @@ function settle(ctx, rc, maxMs = 60_000) {
 // Agent side read: log the request with witnesses, then ask 2 of 3 guardians.
 function read(ctx, agentName, ids, purpose) {
   const a = agent(agentName);
-  const receipt = settle(ctx, a.request({ ids, purpose, log: ctx.log, witnesses: ctx.witnesses, auditPub: ctx.tg.auditPub }));
+  const mode = ctx.tg.mode;
+  const receipt = settle(ctx, a.request({ ids, purpose, log: ctx.log, witnesses: ctx.witnesses, auditPub: ctx.tg.auditPub, mode }));
   let res;
   try { res = a.finish({ receipt, ids, gate: ctx.tg, store: ctx.store }); }
   catch (e) { res = { ok: false, why: 'decrypt failed: ' + e.message, receipt }; }
@@ -187,8 +191,9 @@ function read(ctx, agentName, ids, purpose) {
   ctx.outcomes.set(receipt.index, res.ok ? { ok: true } : { ok: false, why: res.why });
   const file = saveReceipt('read', String(receipt.index).padStart(6, '0'), receipt);
   const cp = receipt.checkpoint;
-  const summary = { logIndex: receipt.index, logSize: cp.body.size, root: cp.body.root.slice(0, 16),
+  const summary = { mode, logIndex: receipt.index, logSize: cp.body.size, root: cp.body.root.slice(0, 16),
     witnessCosigs: cp.cosigs.length, requiredCosigs: ctx.trust.k, receiptFile: file };
+  if (mode === 'fast') summary.note = 'released on a log-signed checkpoint; witnesses cosign within seconds, the owner feed checks it';
   return { ok: res.ok, why: res.why, data: res.data, summary };
 }
 
@@ -204,8 +209,17 @@ function forget(ctx, id, reason = 'owner request') {
 }
 
 function feed(ctx) {
+  // Fast mode: make sure witnesses have cosigned everything released so far.
+  const pend = ctx.tg.guardians.flatMap((g) => g.unwitnessed);
+  if (pend.length) {
+    const top = Math.max(...pend.map((u) => u.size)) - 1;
+    try { settle(ctx, { index: top, pending: true, readyAt: clock() }, 20_000); } catch { /* reported by checkFast */ }
+  }
   const aud = new Auditor({ auditPriv: ctx.tg.audit.priv, trust: ctx.trust, witnesses: ctx.witnesses });
   const s = aud.sync(ctx.log);
+  const fast = aud.checkFast(ctx.tg.guardians, ctx.log, clock());
+  aud.warnings.push(...fast.warnings);
+  if (fast.alarms.length && s.ok) { s.ok = false; s.alarm = fast.alarms.join('; '); }
   const title = (id) => (ctx.index.get(id) || {}).title || id;
   // Forget is logged once per guardian; show it once per record.
   const rows = [], seenForget = new Set();

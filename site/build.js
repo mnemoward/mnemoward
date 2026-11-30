@@ -71,7 +71,7 @@ const html = `<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Mnemoward spec v0.3</title>
-<meta name="description" content="Mnemoward v0.3 specification: witnessed reads and provable forgetting for personal data.">
+<meta name="description" content="Mnemoward v0.3 specification: witnessed reads and verifiable key destruction for personal data.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&family=IBM+Plex+Mono:wght@400;500&display=swap">
 <link rel="stylesheet" href="style.css">
