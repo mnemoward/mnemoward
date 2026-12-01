@@ -283,6 +283,49 @@ function verifyCheckpoint(cp, trust, now) {
   return null;
 }
 
+// Number of distinct trusted witnesses that validly cosigned a checkpoint
+// (freshness is not required here: used to judge whether a forget is complete).
+function cosigners(cp, trust) {
+  if (!cp || cp.pending) return 0;
+  if (cp.format === 'c2sp') {
+    let note;
+    try { note = Note.verifyNote(cp.note, [trust.logVkey]); } catch { return 0; }
+    const keys = (trust.witnessVkeys || []).map(Note.parseVkey);
+    const ok = new Set();
+    for (const sg of note.sigs) for (const k of keys) {
+      const v = Note.verifyCosignature(sg, k, note.text);
+      if (v.known && v.ok) ok.add(k.name);
+    }
+    return ok.size;
+  }
+  const { body, sig, cosigs } = cp;
+  if (!body || body.log !== trust.logPub || !C.verifySig(body.log, body, sig)) return 0;
+  const cbody = { v: 'rm0.1/cosig', log: body.log, size: body.size, root: body.root, ts: body.ts };
+  const ok = new Set();
+  for (const c of cosigs || []) {
+    const pub = (trust.witnesses || []).find((w) => keyId(w) === c.w);
+    if (pub && C.verifySig(pub, cbody, c.sig)) ok.add(pub);
+  }
+  return ok.size;
+}
+
+// Quorum rule found with Tamarin (F_fix_quorum): a forget quorum and every read
+// quorum must share more than f witnesses, i.e. q_forget + q_read - n > f.
+// Defaults: q_read = trust.k, q_forget = n (all witnesses), f = 1.
+function quorums(trust) {
+  const n = (trust.witnessVkeys || trust.witnesses || []).length;
+  const qRead = trust.k, qForget = trust.kForget ?? n, f = trust.f ?? 1;
+  return { n, qRead, qForget, f };
+}
+function quorumError(trust) {
+  const { n, qRead, qForget, f } = quorums(trust);
+  if (!n) return null;
+  if (qForget > n || qRead > n) return `quorum larger than the ${n} witnesses`;
+  if (qForget + qRead - n <= f)
+    return `unsafe quorums: forget ${qForget} + read ${qRead} - ${n} witnesses = ${qForget + qRead - n}, must exceed f = ${f}`;
+  return null;
+}
+
 // ---------- Store (untrusted, holds ciphertext only) ----------
 class Store {
   constructor() { this.blobs = new Map(); }
@@ -484,8 +527,10 @@ class Gate {
 // puncturable leaf key. Each guardian checks the logged receipt on its own and
 // seals only its share to the agent. Any t shares rebuild DK on the agent side.
 class ThresholdGate {
-  constructor({ clock, store, log, trust, t = 2, n = 3, mode = 'strict' }) {
-    this.t = t; this.n = n; this.store = store;
+  constructor({ clock, store, log, trust, t = 2, n = 3, mode = 'strict', forgetRule = 'all' }) {
+    // forgetRule 'quorum' is the pre-Tamarin rule, kept only to reproduce attack 3.
+    if (forgetRule !== 'quorum') { const qe = quorumError(trust); if (qe) throw new Error(qe); }
+    this.t = t; this.n = n; this.store = store; this.trust = trust; this.forgetRule = forgetRule;
     this.audit = C.encKeypair();
     this.guardians = Array.from({ length: n }, (_, i) =>
       new Gate({ clock, store, log, trust, audit: this.audit, mode: 'share', index: i + 1, name: 'guardian' + (i + 1), readMode: mode }));
@@ -511,7 +556,7 @@ class ThresholdGate {
   toJSON() { return { t: this.t, n: this.n, audit: this.audit, guardians: this.guardians }; }
   static fromJSON(j, { clock, store, log, trust }) {
     const tg = Object.create(ThresholdGate.prototype);
-    tg.t = j.t; tg.n = j.n; tg.store = store;
+    tg.t = j.t; tg.n = j.n; tg.store = store; tg.trust = trust; tg.forgetRule = 'all';
     tg.audit = C.encKeypair(j.audit);
     tg.guardians = j.guardians.map((gj) => Gate.fromJSON(gj, { clock, store, log, trust, audit: tg.audit }));
     return tg;
@@ -526,13 +571,48 @@ class ThresholdGate {
     return { ok: true, t: this.t, parts };
   }
   // Each guardian punctures its own tree and logs its own signed statement.
+  // Status (Tamarin, F_fix_all_witnesses / F_fix_quorum):
+  //   pending         not every guardian has punctured yet
+  //   guardians_done  all n punctured, but no checkpoint holding every forget
+  //                   statement is cosigned by the forget quorum (default: all n witnesses)
+  //   complete        both hold; only now does the forget guarantee apply
   forget(id, witnesses, reason = '') {
     const receipts = [];
     for (const g of this.guardians) if (g.online) { const r = g.forget(id, witnesses, reason); if (r.ok) receipts.push(r.receipt); }
     this.store.delete(id);
-    // Done only when every guardian punctured (Tamarin: F holds for all n).
-    // Offline guardians catch up from the log before their next release.
-    return { ok: receipts.length >= this.n - this.t + 1, complete: receipts.length === this.n, receipts };
+    return this.forgetResult(id, receipts);
+  }
+  forgetResult(id, receipts) {
+    const status = this.forgetStatus(receipts);
+    return { id, ok: receipts.length >= this.n - this.t + 1, status, complete: status === 'complete', receipts };
+  }
+  forgetStatus(receipts) {
+    const q = quorums(this.trust);
+    if (this.forgetRule === 'quorum') {
+      // Old rule: n-t+1 guardians and a read quorum of witnesses. Unsafe, see attack 3.
+      const done = receipts.length >= this.n - this.t + 1 && receipts.some((r) => cosigners(r.checkpoint, this.trust) >= q.qRead);
+      return done ? 'complete' : 'pending';
+    }
+    if (receipts.length < this.n) return 'pending';
+    const last = Math.max(...receipts.map((r) => r.index));
+    const covered = receipts.some((r) => r.checkpoint && !r.pending && r.checkpoint.body.size > last
+      && cosigners(r.checkpoint, this.trust) >= q.qForget);
+    return covered ? 'complete' : 'guardians_done';
+  }
+  // Finish a forget later: guardians that were offline puncture now, and a
+  // fresh checkpoint over every forget statement is put to the witnesses.
+  confirmForget(prev, witnesses) {
+    const receipts = [...prev.receipts];
+    const have = new Set(receipts.map((r) => r.statement.gate));
+    for (const g of this.guardians) {
+      if (!g.online || have.has(g.pub)) continue;
+      if (!g.forgotten.has(prev.id)) { const r = g.forget(prev.id, witnesses, 'completing forget'); if (r.ok) receipts.push(r.receipt); }
+    }
+    const log = this.guardians[0].log;
+    const cp = log.checkpoint(witnesses);
+    const out = receipts.map((r) => (r.index < cp.body.size
+      ? { ...r, pending: undefined, readyAt: undefined, checkpoint: cp, inclusion: log.inclusion(r.index, cp.body.size) } : r));
+    return this.forgetResult(prev.id, out);
   }
 }
 
@@ -679,6 +759,24 @@ class Auditor {
     this.size = size; this.root = root;
     return { ok: true, added: added.length };
   }
+  // A forget is complete only when every witness has cosigned a head that
+  // contains it (default forget quorum = all n). Warn when one hangs too long.
+  checkForgets(now, maxPendingMs = 3_600_000) {
+    const { qForget } = quorums(this.trust);
+    const heads = this.witnesses.map((w) => w.latest(this.trust.origin || this.trust.logPub));
+    const out = [];
+    for (const x of this.reads) {
+      if (x.kind !== 'forget') continue;
+      const seen = heads.filter((h) => h && h.body.size > x.i).length;
+      if (seen >= qForget) continue;
+      out.push({ i: x.i, id: x.ids[0], seen, need: qForget });
+      if (now - (x.ts || now) > maxPendingMs) {
+        const msg = `forget #${x.i} (${x.ids[0]}) cosigned by ${seen} of ${qForget} witnesses after ${Math.round((now - x.ts) / 60000)} min`;
+        if (!this.warnings.includes(msg)) this.warnings.push(msg);
+      }
+    }
+    return out;
+  }
   // Fast mode: every key released on a log-only checkpoint must later be
   // covered by a witnessed checkpoint that is consistent with it. Run after
   // sync(). Confirmed releases are removed from the guardians' lists.
@@ -709,4 +807,4 @@ class Auditor {
 }
 
 module.exports = { Log, Witness, Store, Gate, ThresholdGate, Agent, Auditor, verifyCheckpoint, verifyC2SPCheckpoint,
-  verifyReceipt, verifyForgetReceipt, completeReceipt, witnessReceipt };
+  verifyReceipt, verifyForgetReceipt, completeReceipt, witnessReceipt, cosigners, quorums, quorumError };

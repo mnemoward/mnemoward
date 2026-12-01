@@ -71,7 +71,7 @@ try {
       if (!args[0]) die('id required');
       const r = V.withVault((ctx) => V.forget(ctx, args[0], flags.reason || 'owner request'));
       if (!r.ok && !r.receipts) die(r.why);
-      console.log(`forgotten: ${args[0]}, leaf ${r.leaf}, receipts ${r.receipts} of 3, status: ${r.complete ? 'complete' : 'pending offline guardians'}`);
+      console.log(`forgotten: ${args[0]}, leaf ${r.leaf}, receipts ${r.receipts} of 3, status: ${r.status}${r.complete ? '' : r.status === 'pending' ? ' (offline guardians)' : ' (waiting for all witnesses to cosign)'}`);
       console.log('log entries: ' + r.logIndexes.map((i) => '#' + i).join(', '));
       for (const f of r.files) console.log('receipt: ' + f);
       break;

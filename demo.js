@@ -241,5 +241,79 @@ function partialShareAttack(fix) {
   expect('forget is marked incomplete while a guardian is offline', after.forgetComplete === false);
 }
 
+
+// ===== v0.3.2: attack 3 from Tamarin (F_fix_quorum), before and after =====
+// Forget cosigned by W1 and W2 only, W1 is compromised. The log operator shows
+// W3 a fork without the forget; W3 and a fake W1 cosign a new request there.
+// Guardian 3 (offline during the forget) syncs from that fork and releases its
+// share; compromised guardian 1 adds its old share.
+function forkQuorumAttack(rule) {
+  const L = new Log('log5', clock);
+  const W = [new Witness('w1', clock), new Witness('w2', clock), new Witness('w3', clock)];
+  const T = { logPub: L.pub, witnesses: W.map((w) => w.pub), k: 2, maxAgeMs: 30_000 };
+  const S = new Store();
+  const TG = new ThresholdGate({ clock, store: S, log: L, trust: T, t: 2, n: 3, forgetRule: rule });
+  TG.put('z', ['health'], 'Biopsy: benign.');
+  const ag = new Agent('patient-agent', clock);
+  TG.grant(ag.pub, { encPub: ag.enc.pub, scopes: ['health'], maxReads: 20, expires: t + 86_400_000 });
+  const [g1, , g3] = TG.guardians;
+  const Cx = require('./src/crypto'); const Sh = require('./src/shamir');
+  tick();
+  const ok0 = ag.read({ log: L, witnesses: W, gate: TG, store: S, auditPub: TG.auditPub, ids: ['z'], purpose: 'baseline' });
+  const ct = S.get('z');
+  const stolen1 = { x: 1, y: Buffer.from(g1.payload('z')) };      // guardian 1 is compromised
+  const forkSize = L.tree.size;
+  // Forget while guardian 3 and witness 3 are offline.
+  g3.online = false; tick();
+  let f = TG.forget('z', [W[0], W[1]], 'owner request');
+  const ownerSees = f.status;
+  if (rule !== 'quorum') {
+    // New rule: the owner keeps the forget pending until every guardian punctured
+    // and every witness cosigned. Guardian 3 and witness 3 come back first.
+    g3.online = true; tick();
+    f = TG.confirmForget(f, W);
+  }
+  g3.online = true;
+  // Attack: a fork without the forget, shown to W3 and guardian 3.
+  const fork = L.forkAt(forkSize);
+  const evilW1 = Object.assign(Object.create(Witness.prototype), { name: 'w1', clock, maxSkew: 60_000, key: W[0].key, seen: new Map(), evidence: [] });
+  tick();
+  const rc = ag.request({ log: fork, witnesses: [evilW1, W[2]], auditPub: TG.auditPub, ids: ['z'], purpose: 'after forget' });
+  const realLog = g3.log; g3.log = fork;
+  const rel = g3.release(rc);
+  g3.log = realLog;
+  let opened = null;
+  if (rel.ok) {
+    const sh3 = { x: 3, y: Cx.openSealed(ag.enc.priv, rel.keys.z, 'readmark/v0.1/wrap:z:3') };
+    try { opened = Cx.aeadOpen(Sh.combine([stolen1, sh3]), ct, 'z').toString(); } catch { opened = null; }
+  }
+  return { baseline: ok0.ok, ownerSees, finalStatus: f.status, cosigs: rc.checkpoint.cosigs.length, opened, why: rel.ok ? 'released' : rel.why };
+}
+{
+  console.log('\n== 16. Tamarin attack 3: forget cosigned by 2 of 3 witnesses, one of them compromised ==');
+  const before = forkQuorumAttack('quorum');
+  expect('old rule: owner is told the forget is complete', before.ownerSees === 'complete');
+  expect('old rule: fork + 1 bad witness + 1 bad guardian open the record (Tamarin trace)', before.opened !== null, before.opened || before.why);
+  const after = forkQuorumAttack('all');
+  expect('new rule: forget stays pending until all guardians and all witnesses', after.ownerSees === 'pending' && after.finalStatus === 'complete', `${after.ownerSees} -> ${after.finalStatus}`);
+  expect('new rule: witness 3 refuses the fork, attack fails', after.opened === null && after.cosigs < 2, `${after.cosigs} cosignature(s); guardian 3: ${after.why}`);
+  {
+    // The owner's auditor flags a forget that not every witness has cosigned.
+    const L = new Log('log6', clock);
+    const W = [new Witness('w1', clock), new Witness('w2', clock), new Witness('w3', clock)];
+    const T = { logPub: L.pub, witnesses: W.map((w) => w.pub), k: 2, maxAgeMs: 30_000 };
+    const TG = new ThresholdGate({ clock, store: new Store(), log: L, trust: T });
+    TG.put('q', ['notes'], 'x'); tick();
+    TG.forget('q', [W[0], W[1]], 'owner request');
+    const A = new Auditor({ auditPriv: TG.audit.priv, trust: T, witnesses: W });
+    A.sync(L); tick(2 * 3_600_000);
+    const p = A.checkForgets(clock());
+    expect('auditor warns: forget cosigned by 2 of 3 witnesses for 2 hours', p.length > 0 && A.warnings.some((w) => /cosigned by 2 of 3/.test(w)), A.warnings[0]);
+  }
+  let threw = null;
+  try { new ThresholdGate({ clock, store: new Store(), log: new Log('x', clock), trust: { logPub: 'x', witnesses: ['a', 'b', 'c'], k: 2, kForget: 2, maxAgeMs: 1 } }); } catch (e) { threw = e.message; }
+  expect('configuration with forget quorum 2 of 3 is rejected', !!threw && /unsafe quorums/.test(threw), threw);
+}
+
 console.log(`\n${failures === 0 ? 'ALL SCENARIOS PASSED' : failures + ' FAILURES'}`);
 process.exit(failures === 0 ? 0 : 1);

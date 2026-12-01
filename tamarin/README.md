@@ -8,7 +8,7 @@ Run: `./run.sh [seconds]` (default limit 600 s per file; the two main models fin
 
 - `readmark_threshold.spthy`: main model, v0.3, three guardians with 2-of-3 Shamir shares.
 - `readmark_gate.spthy`: earlier model with a single Gate.
-- `readmark_threshold_fix.spthy`: the threshold model with the forget fix (guardians apply each other's forgets from the log before any release). Proof run in progress, results not yet published.
+- `readmark_threshold_fix.spthy`: the threshold model with the forget fix (guardians apply each other's forgets from the log before any release). Results below; per-lemma outputs in `out/`.
 - `*.out`: full `tamarin-prover --prove` output.
 
 ## What is modelled
@@ -55,6 +55,30 @@ Run: `./run.sh [seconds]` (default limit 600 s per file; the two main models fin
 | `S1_agent_bound` (the reading agent itself is in the log) | **falsified**: an agent can forward DK to another agent; copying cannot be prevented, only attributed |
 | `gate_alone_breaks_S1` | verified (expected: one compromised Gate breaks S1, which is why the threshold exists) |
 | `F_forget` | verified |
+
+## Results: fixed threshold model (1 December 2026)
+
+Each lemma was proved in its own run (`tamarin-prover --prove=<lemma> readmark_threshold_fix.spthy`); the whole file does not finish in 50 minutes.
+
+| Lemma | Result | Time |
+|---|---|---|
+| executable | verified (9 steps) | 394 s |
+| executable_forget_then_read_other | verified (11) | 239 s |
+| wsaw_in_trust_set, gserve_in_trust_set, cosig_auth [reuse] | verified | 11-137 s |
+| S1_no_read_without_trace | verified (1539) | 216 s |
+| S1_honest_agent | verified (6557) | 942 s |
+| T_one_guardian_not_enough | verified (6136) | 839 s |
+| T_two_guardians_suffice | trace exists (expected) | 15 s |
+| F_fix_no_compromise | **verified** (182) | 8 s |
+| F_fix_quorum_honest_witnesses | **verified** (5594) | 142 s |
+| F_fix_all_witnesses | **verified** (995) | 47 s |
+| F_fix_quorum | **falsified** (27) | 679 s |
+| F_fix_one_witness | falsified (24) | 811 s |
+| F_fix_boundary_prior_share | trace exists (expected boundary) | 791 s |
+
+The original attack is closed. A new one was found: if the forget is cosigned by a 2-of-3 witness quorum and one of those witnesses is compromised, the log operator shows the third witness a fork without the forget, so the forget quorum {W1, W2} and a read quorum {W1, W3} meet only in the compromised W1. With one compromised guardian supplying the second share, the forgotten record opens. The forget property holds when the forget is cosigned by all three witnesses (tolerating one compromised witness and one compromised guardian) or when all witnesses are honest. General condition: q_forget + q_read - n > f.
+
+Model bounds: exactly 3 witnesses and 3 guardians; the Merkle log is abstracted as each honest witness keeping one linear view; puncturing and Shamir are idealised.
 
 ## The forget attack
 

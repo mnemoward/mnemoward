@@ -269,6 +269,25 @@ lemma F_fix_quorum_honest_witnesses:
      | (Ex W1 #r1. RevW(W1)@r1)
      | (Ex #r. RevOwner()@r)"
 
+// F_fix_quorum is falsified (split view): with 3 witnesses and quorum 2,
+// a Forget quorum {Wa,Wb} and a read quorum {Wa,Wc} share only Wa; if Wa is
+// compromised the log operator shows Wc a fork without the Forget. Remedy:
+// treat a Forget as complete only once ALL three witnesses saved it. Then any
+// read quorum contains an honest witness that saw the Forget first.
+lemma F_fix_all_witnesses:
+  "All id k g skg #s #z #f #x1 #x2 #x3 #j.
+     Record(id, k)@s & GKey(g, skg)@z & Forgot(g, id)@f
+     & not (Ex #r. RevG(g)@r & #r < #f)
+     & WSaw('W1', h(<'forget', g, id, sign(<'forget', g, id>, skg)>))@x1
+     & WSaw('W2', h(<'forget', g, id, sign(<'forget', g, id>, skg)>))@x2
+     & WSaw('W3', h(<'forget', g, id, sign(<'forget', g, id>, skg)>))@x3
+     & (All g2 A e #r. GRelease(g2, A, id, e)@r ==>
+          (All W2 #y. WSaw(W2, e)@y ==> #x1 < #y & #x2 < #y & #x3 < #y))
+     & K(k)@j ==>
+       (Ex h1 h2 #r1 #r2. RevG(h1)@r1 & RevG(h2)@r2 & not (h1 = h2))
+     | (Ex W1 W2 #r1 #r2. RevW(W1)@r1 & RevW(W2)@r2 & not (W1 = W2))
+     | (Ex #r. RevOwner()@r)"
+
 // Item 2: the old attack is closed. No compromise at all; Forget of g saved
 // by two witnesses; then no guardian serves a request for id that witnesses
 // saved only after that (even if the agent already holds one earlier share).

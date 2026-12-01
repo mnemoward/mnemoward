@@ -26,7 +26,7 @@ Forget: each guardian punctures its key tree so the record's key can no longer b
 Node.js 20+, no dependencies, no network.
 
 ```
-node demo.js            # 15 scenarios, exit code 0 if all behave as expected
+node demo.js            # 16 scenarios, exit code 0 if all behave as expected
 bash mcp/demo.sh        # 2-minute MCP demo on test records (PAUSE=2 for screen recording)
 node test.js            # Merkle proofs vs a naive RFC 9162 implementation
 node test_keytree.js    # puncturable key tree
@@ -75,7 +75,7 @@ Read modes: by default a guardian releases a key only on a checkpoint that witne
 
 ## Formal verification
 
-Tamarin models cover reads (S1), the threshold (T) and forget (F). S1 and T are verified. Tamarin falsified the first forget claim and found an attack that needs no compromised party: an agent keeps one share from before the forget and later asks the guardian that missed it. The attack is reproduced in `demo.js` scenario 15 and fixed by having guardians apply each other's forgets from the log before any release. The model of the fix is in the repo; its proof run is still in progress. Details in [SPEC.md](SPEC.md) section 7 and [tamarin/](tamarin/README.md).
+Tamarin models cover reads (S1), the threshold (T) and forget (F). S1 and T are verified. Tamarin found two attacks on forget. Attack 1: an agent keeps one share from before the forget and later asks the guardian that missed it (fixed: guardians apply each other's forgets from the log before any release; `demo.js` scenario 15). Attack 2: a forget cosigned by 2 of 3 witnesses, one of them compromised, can be hidden from the third witness with a log fork (fixed: a forget is complete only when all n guardians punctured and all n witnesses cosigned it, and configurations with q_forget + q_read - n <= f are rejected; `demo.js` scenario 16). The fixed model is verified for 3 witnesses and 3 guardians. Details in [SPEC.md](SPEC.md) section 7 and [tamarin/](tamarin/README.md).
 
 ## Honest limits
 

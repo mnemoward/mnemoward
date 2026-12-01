@@ -238,11 +238,12 @@ section('end to end: threshold gate, C2SP witnesses, batching');
   // Forget with batching: keys die at once, receipts complete later.
   tick(1000);
   const f = tg.forget('bp', ws, 'owner request');
-  ok('forget is complete on all guardians', f.ok && f.complete);
+  ok('all guardians punctured at once, forget not yet witnessed', f.ok && f.status === 'guardians_done', f.status);
   const pend = f.receipts.filter((x) => x.pending).length;
   tick(10_000);
   const fr = f.receipts.map((x) => (x.pending ? completeReceipt(x, log, ws) : x));
   ok('forget receipts complete after the interval and verify', fr.every((x, i) => verifyForgetReceipt(x, trust, tg.guardians[i].pub, clock()) === null), `pending before: ${pend}`);
+  ok('forget is complete once all witnesses cosigned it', tg.forgetResult('bp', fr).status === 'complete');
   r = doc.read({ ...env, ids: ['bp'], purpose: 'after forget' });
   const r2 = r.pending ? (tick(10_000), doc.finish({ receipt: completeReceipt(r.receipt, log, ws), ids: ['bp'], gate: tg, store })) : r;
   ok('forgotten record stays closed', !r2.ok && /forgotten/.test(r2.why), r2.why);

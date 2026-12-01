@@ -200,11 +200,12 @@ function read(ctx, agentName, ids, purpose) {
 function forget(ctx, id, reason = 'owner request') {
   if (!ctx.index.has(id)) return { ok: false, why: 'unknown record ' + id };
   const r = ctx.tg.forget(id, ctx.witnesses, reason);
-  r.receipts = r.receipts.map((rc) => settle(ctx, rc));
+  const settled = ctx.tg.forgetResult(id, r.receipts.map((rc) => settle(ctx, rc)));
+  r.receipts = settled.receipts; r.status = settled.status; r.complete = settled.complete;
   const files = r.receipts.map((rc) => saveReceipt('forget', `${id}-${rc.statement.name}`, rc));
   const meta = ctx.index.get(id);
   meta.forgotten = clock();
-  return { ok: r.ok, complete: r.complete, receipts: r.receipts.length, files,
+  return { ok: r.ok, status: r.status, complete: r.complete, receipts: r.receipts.length, files,
     leaf: r.receipts[0] && r.receipts[0].statement.leaf, logIndexes: r.receipts.map((x) => x.index) };
 }
 

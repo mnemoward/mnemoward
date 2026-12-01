@@ -14,7 +14,7 @@ Prior art: accountable decryption (Ryan 2017, [formalisation 2023](https://eprin
 
 - **S1, no read without a trace.** If anyone recovers a record key, an earlier read request for that record, signed by some agent, is held by an honest witness. The owner's auditor will see it, or will obtain a transferable proof that the log equivocated.
 - **T, threshold.** With n guardians and threshold t, fewer than t compromised guardians cannot release a key without a witnessed request.
-- **F, forget.** After a forget is in the log, no request logged later opens the record while fewer than t guardians are compromised. The precise statement and its limit are in section 7.
+- **F, forget.** After a forget is complete (all n guardians punctured and all n witnesses cosigned it), no request logged later opens the record while at most one witness and at most one guardian are compromised (n = 3). The precise statement, the quorum rule and the limits are in section 7.
 - **Non-repudiation.** Every read and denied attempt is signed by the agent and logged.
 - **Public verification.** Anyone can check read and forget receipts with public keys only.
 
@@ -129,12 +129,12 @@ Most of the remaining 1.3 s is the log's own sequencing (it integrates new entri
 - A guardian stores a frontier: a set of node seeds whose subtrees cover every live leaf. To forget a leaf it removes the covering node and inserts the siblings along the path down to that leaf. No stored seed then derives the forgotten leaf without inverting HMAC; every other leaf derives exactly the same key as before.
 - Cost: frontier size at most (punctures × depth). Measured: 1000 forgets out of 5000 records give 1774 seeds (55 KB); a puncture takes about 8 µs and a key derivation about 4 µs.
 - Each guardian punctures its own tree, deletes its share blob, and logs a signed ForgetStatement. The owner receives one receipt per guardian.
-- A forget is **complete** only when all n guardians have punctured; while any guardian is offline it is **pending**.
+- A forget is **complete** only when all n guardians have punctured and all n witnesses have cosigned a checkpoint that contains every forget statement (section 7); until then it is **pending** (a guardian is missing) or **guardians_done** (witness cosignatures are missing). `confirmForget` finishes it later, and the owner's auditor warns about forgets that stay incomplete.
 - The promise is "the key no longer exists at honest guardians". Erasure of bits on disk cannot be proven, and an agent that read the record earlier may hold a copy; the log proves that it read.
 
-## 7. Threshold forget: attack found by Tamarin and fix
+## 7. Threshold forget: attacks found by Tamarin and fixes
 
-The first design claimed: "forget holds once n-t+1 guardians have punctured". Tamarin falsified it (`F_forget`) and found an attack with no compromised party at all (`F_attack_no_compromise`):
+**Attack 1: a share kept from before the forget.** The first design claimed: "forget holds once n-t+1 guardians have punctured". Tamarin falsified it (`F_forget`) and found an attack with no compromised party at all (`F_attack_no_compromise`):
 
 1. An agent makes a normal, witnessed read request but collects only guardian 1's share.
 2. The owner forgets the record at guardians 1 and 2; guardian 3 is offline.
@@ -144,9 +144,38 @@ With static shares, a share released earlier stays useful forever.
 
 **Fix (v0.3).** Before any release, a guardian scans the log from its last synced position, verifies inclusion of every forget entry, and applies every forget signed by one of its peers to its own tree. A forget is complete only at n of n. The attack is reproduced in `demo.js` scenario 15: without the fix the record opens; with it guardian 3 refuses.
 
-**Precise guarantee.** After a forget is in the log, no request logged later opens the record while fewer than t guardians are compromised. The remaining case is inherent to t = 2: a share obtained before the forget plus one compromised guardian yields DK. This is equivalent to "the agent started reading before the forget", and its request is in the owner's feed. A model of the fixed protocol is in `tamarin/readmark_threshold_fix.spthy`; its proof run is in progress.
+**Precise guarantee (verified in Tamarin with stated model bounds).** With 3 witnesses and 3 guardians, after a forget is in the log, no request logged later opens the record if either (a) the forget entry is cosigned by all n witnesses, while at most one witness and at most one guardian are compromised (`F_fix_all_witnesses`), or (b) all witnesses are honest, the forget is cosigned by a quorum, and at most one guardian is compromised (`F_fix_quorum_honest_witnesses`). Without any compromise the original attack is closed (`F_fix_no_compromise`).
 
-Other Tamarin results: S1 and T are verified for unbounded records, agents, witnesses and sessions. In the single-Gate model, "the reading agent is in the log" is false because an agent can forward DK; S1 is therefore stated as "a request for that record by some agent is logged".
+Two limits remain. First, a share obtained before the forget plus one compromised guardian yields DK (`F_fix_boundary_prior_share`, expected); this is equivalent to "the agent started reading before the forget", and its request is in the owner's feed. Second, a forget cosigned by only a 2-of-3 quorum is not enough when one of those witnesses is compromised (attack 2 below).
+
+**Attack 2: forget quorum meets read quorum in a compromised witness (`F_fix_quorum`, falsified, 27-step trace).**
+
+1. The forget is cosigned by W1 and W2; W1 is compromised; W3 and guardian 3 are offline.
+2. The log operator shows W3 a fork of the log without the forget. W3 and a fake W1 cosignature certify a new read request on that fork.
+3. Guardian 3 comes back, syncs forgets from the fork it is shown, finds none, and releases its share. Compromised guardian 1 supplies its old share. DK is recovered.
+
+The forget quorum {W1, W2} and the read quorum {W1, W3} meet only in the compromised W1. The general condition is
+
+    q_forget + q_read - n > f
+
+where n is the number of witnesses, q_read the read quorum (`trust.k`), q_forget the forget quorum (`trust.kForget`, default n) and f the number of compromised witnesses tolerated (`trust.f`, default 1). Implementations must reject a configuration that violates it (`quorumError`). With n = 3, q_read = 2, f = 1 this forces q_forget = 3: a forget is **complete** only when all n guardians have punctured **and** the checkpoint containing every forget statement is cosigned by all n witnesses. With more witnesses a smaller forget quorum works, e.g. n = 4, q_read = 3, q_forget = 3, f = 1. The attack is reproduced in `demo.js` scenario 16: with the old rule the record opens; with the new rule the forget stays pending until W3 has cosigned it, after which W3 refuses the fork and guardian 3 sees only one cosignature.
+
+**Tamarin results** (fixed model, one lemma per run, outputs in `tamarin/out/`):
+
+| Lemma | Result |
+|---|---|
+| executable, executable_forget_then_read_other | verified |
+| S1_no_read_without_trace, S1_honest_agent | verified |
+| T_one_guardian_not_enough | verified |
+| T_two_guardians_suffice | trace exists (expected) |
+| F_fix_no_compromise | verified |
+| F_fix_quorum_honest_witnesses | verified |
+| F_fix_all_witnesses | verified |
+| F_fix_quorum (2-of-3 forget quorum, 1 witness + 1 guardian compromised) | falsified (attack 2) |
+| F_fix_one_witness | falsified |
+| F_fix_boundary_prior_share | trace exists (expected boundary) |
+
+In the single-Gate model, "the reading agent is in the log" is false because an agent can forward DK; S1 is therefore stated as "a request for that record by some agent is logged". Model bounds: exactly 3 witnesses and 3 guardians; the Merkle log is abstracted as each honest witness keeping one linear view; puncturing and Shamir are idealised.
 
 ## 8. Owner audit
 

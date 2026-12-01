@@ -1,0 +1,3677 @@
+maude tool: 'maude'
+ checking version: 3.5.1. OK.
+ checking installation: OK.
+[Theory Readmark_Threshold_Fix] Theory loaded
+[Theory Readmark_Threshold_Fix] Theory translated
+[Theory Readmark_Threshold_Fix] Derivation checks started
+[Theory Readmark_Threshold_Fix] Derivation checks ended
+[Theory Readmark_Threshold_Fix] Theory closed
+[Saturating Sources] Step 1 (Max 5)
+[Saturating Sources] Done
+theory Readmark_Threshold_Fix
+
+begin
+
+// Function signature and definition of the equational theory E
+
+functions: adec/2, aenc/2, fst/1, h/1, pair/2, pk/1, rec/2, sh1/1, sh2/1,
+           sh3/1, sign/2, snd/1, true/0, verify/3
+equations:
+    adec(aenc(x.1, pk(x.2)), x.2) = x.1,
+    fst(<x.1, x.2>) = x.1,
+    rec(sh1(k), sh2(k)) = k,
+    rec(sh1(k), sh3(k)) = k,
+    rec(sh2(k), sh3(k)) = k,
+    snd(<x.1, x.2>) = x.2,
+    verify(sign(x.1, x.2), x.1, pk(x.2)) = true
+
+restriction eq:
+  "∀ x y #i. (Eq( x, y ) @ #i) ⇒ (x = y)"
+  // safety formula
+
+  /*
+  expanded formula:
+  "∀ x y #i. (Eq( x, y ) @ #i) ⇒ (x = y)"
+  */
+
+restriction neq:
+  "∀ x #i. (Neq( x, x ) @ #i) ⇒ (⊥)"
+  // safety formula
+
+  /*
+  expanded formula:
+  "∀ x #i. (Neq( x, x ) @ #i) ⇒ (⊥)"
+  */
+
+restriction once:
+  "∀ x #i #j. ((Once( x ) @ #i) ∧ (Once( x ) @ #j)) ⇒ (#i = #j)"
+  // safety formula
+
+  /*
+  expanded formula:
+  "∀ x #i #j. ((Once( x ) @ #i) ∧ (Once( x ) @ #j)) ⇒ (#i = #j)"
+  */
+
+restriction punctured:
+  "∀ g id #u #f.
+    ((Use( g, id ) @ #u) ∧ (Forgot( g, id ) @ #f)) ⇒ (#u < #f)"
+  // safety formula
+
+  /*
+  expanded formula:
+  "∀ g id #u #f.
+    ((Use( g, id ) @ #u) ∧ (Forgot( g, id ) @ #f)) ⇒ (#u < #f)"
+  */
+
+restriction peer_forget_applied:
+  "∀ g id e W1 W2 #r.
+    (GServe( g, id, e, W1, W2 ) @ #r) ⇒
+    (¬(∃ gf sk W #z #x #y.
+        ((((GKey( gf, sk ) @ #z) ∧
+           (WSaw( W, h(<'forget', gf, id, sign(<'forget', gf, id>, sk)>) ) @ #x)) ∧
+          (WSaw( W, e ) @ #y)) ∧
+         (#x < #y)) ∧
+        ((W = W1) ∨ (W = W2))))"
+  // safety formula
+
+  /*
+  expanded formula:
+  "∀ g id e W1 W2 #r.
+    (GServe( g, id, e, W1, W2 ) @ #r) ⇒
+    (¬(∃ gf sk W #z #x #y.
+        ((((GKey( gf, sk ) @ #z) ∧
+           (WSaw( W, h(<'forget', gf, id, sign(<'forget', gf, id>, sk)>) ) @ #x)) ∧
+          (WSaw( W, e ) @ #y)) ∧
+         (#x < #y)) ∧
+        ((W = W1) ∨ (W = W2))))"
+  */
+
+rule (modulo E) Guardians_Setup:
+   [ Fr( ~s1 ), Fr( ~s2 ), Fr( ~s3 ) ]
+  --[
+  Once( 'guardians' ), GKey( '1', ~s1 ), GKey( '2', ~s2 ), GKey( '3', ~s3 )
+  ]->
+   [
+   !GLtk( '1', ~s1 ), !GLtk( '2', ~s2 ), !GLtk( '3', ~s3 ),
+   !GPk( '1', pk(~s1) ), !GPk( '2', pk(~s2) ), !GPk( '3', pk(~s3) ),
+   Out( <pk(~s1), pk(~s2), pk(~s3)> )
+   ]
+
+  /* has exactly the trivial AC variant */
+
+rule (modulo E) Register_Witness:
+   [ Fr( ~sk ) ]
+  --[ Once( <'W', $W> ), WitnessKey( $W, ~sk ) ]->
+   [ !WLtk( $W, ~sk ), !WPk( $W, pk(~sk) ), Out( pk(~sk) ) ]
+
+  /* has exactly the trivial AC variant */
+
+restriction three_witnesses:
+  "∀ W sk #i.
+    (WitnessKey( W, sk ) @ #i) ⇒ (((W = 'W1') ∨ (W = 'W2')) ∨ (W = 'W3'))"
+  // safety formula
+
+  /*
+  expanded formula:
+  "∀ W sk #i.
+    (WitnessKey( W, sk ) @ #i) ⇒ (((W = 'W1') ∨ (W = 'W2')) ∨ (W = 'W3'))"
+  */
+
+rule (modulo E) Register_Agent:
+   [ Fr( ~sk ) ]
+  --[ Once( <'A', $A> ), AgentKey( $A, ~sk ) ]->
+   [ !ALtk( $A, ~sk ), !APk( $A, pk(~sk) ), Out( pk(~sk) ) ]
+
+  /* has exactly the trivial AC variant */
+
+rule (modulo E) Owner_NewRecord:
+   [ Fr( ~id ), Fr( ~k ) ]
+  --[ Record( ~id, ~k ) ]->
+   [
+   !Owner( ~id, ~k ), Out( ~id ), !GShare( '1', ~id, sh1(~k) ),
+   !GShare( '2', ~id, sh2(~k) ), !GShare( '3', ~id, sh3(~k) )
+   ]
+
+  /* has exactly the trivial AC variant */
+
+rule (modulo E) Reveal_Owner:
+   [ !Owner( id, k ) ] --[ RevOwner( ) ]-> [ Out( k ) ]
+
+  /* has exactly the trivial AC variant */
+
+rule (modulo E) Reveal_Witness:
+   [ !WLtk( W, sk ) ] --[ RevW( W ) ]-> [ Out( sk ) ]
+
+  /* has exactly the trivial AC variant */
+
+rule (modulo E) Reveal_Agent:
+   [ !ALtk( A, sk ) ] --[ RevA( A ) ]-> [ Out( sk ) ]
+
+  /* has exactly the trivial AC variant */
+
+rule (modulo E) Reveal_GuardianKey:
+   [ !GLtk( g, sk ) ] --[ RevG( g ) ]-> [ Out( sk ) ]
+
+  /* has exactly the trivial AC variant */
+
+rule (modulo E) Reveal_Guardian:
+   [ !GShare( g, id, s ) ] --[ RevG( g ), Use( g, id ) ]-> [ Out( s ) ]
+
+  /* has exactly the trivial AC variant */
+
+rule (modulo E) Agent_Request:
+   [ !ALtk( $A, sk ), In( id ), Fr( ~n ) ]
+  --[ Requested( $A, id, ~n ) ]->
+   [
+   AgentWait( $A, sk, id, ~n ),
+   Out( <<'read', $A, id, ~n>, sign(<'read', $A, id, ~n>, sk)> )
+   ]
+
+  /* has exactly the trivial AC variant */
+
+rule (modulo E) Witness_Cosign:
+   [ !WLtk( W, sk ), In( e ) ]
+  --[ WSaw( W, e ) ]->
+   [ !Seen( W, e ), Out( sign(<'cosig', e>, sk) ) ]
+
+  /* has exactly the trivial AC variant */
+
+rule (modulo E) Auditor:
+   [ !Seen( W, e ) ] --[ OwnerSees( e ) ]-> [ ]
+
+  /* has exactly the trivial AC variant */
+
+rule (modulo E) Guardian_Release:
+   [
+   !GShare( g, id, s ), !APk( A, pkA ), !WPk( W1, pk1 ), !WPk( W2, pk2 ),
+   In( <<'read', A, id, n>, sig, c1, c2> )
+   ]
+  --[
+  Neq( W1, W2 ), Eq( verify(sig, <'read', A, id, n>, pkA), true ),
+  Eq( verify(c1, <'cosig', h(<<'read', A, id, n>, sig>)>, pk1), true ),
+  Eq( verify(c2, <'cosig', h(<<'read', A, id, n>, sig>)>, pk2), true ),
+  GRelease( g, A, id, h(<<'read', A, id, n>, sig>) ),
+  GServe( g, id, h(<<'read', A, id, n>, sig>), W1, W2 ), Use( g, id )
+  ]->
+   [ Out( aenc(<'share', g, id, s>, pkA) ) ]
+
+  /*
+  rule (modulo AC) Guardian_Release:
+     [
+     !GShare( g, id, s ), !APk( A, pkA ), !WPk( W1, pk1 ), !WPk( W2, pk2 ),
+     In( <<'read', A, id, n>, sig, c1, c2> )
+     ]
+    --[
+    Neq( W1, W2 ), Eq( z, true ), Eq( z.1, true ), Eq( z.2, true ),
+    GRelease( g, A, id, h(<<'read', A, id, n>, sig>) ),
+    GServe( g, id, h(<<'read', A, id, n>, sig>), W1, W2 ), Use( g, id )
+    ]->
+     [ Out( aenc(<'share', g, id, s>, pkA) ) ]
+    variants (modulo AC)
+    1. A     = A.32
+       c1    = c1.35
+       c2    = c2.36
+       id    = id.38
+       n     = n.39
+       pk1   = pk1.40
+       pk2   = pk2.41
+       pkA   = pkA.42
+       sig   = sig.44
+       z     = verify(sig.44, <'read', A.32, id.38, n.39>, pkA.42)
+       z.1   = verify(c1.35,
+                      <'cosig', h(<<'read', A.32, id.38, n.39>, sig.44>)>, pk1.40)
+       z.2   = verify(c2.36,
+                      <'cosig', h(<<'read', A.32, id.38, n.39>, sig.44>)>, pk2.41)
+    
+    2. A     = A.44
+       c1    = sign(<'cosig', h(<<'read', A.44, id.50, n.51>, sig.56>)>, x.86)
+       c2    = c2.48
+       id    = id.50
+       n     = n.51
+       pk1   = pk(x.86)
+       pk2   = pk2.53
+       pkA   = pkA.54
+       sig   = sig.56
+       z     = verify(sig.56, <'read', A.44, id.50, n.51>, pkA.54)
+       z.1   = true
+       z.2   = verify(c2.48,
+                      <'cosig', h(<<'read', A.44, id.50, n.51>, sig.56>)>, pk2.53)
+    
+    3. A     = A.44
+       c1    = sign(<'cosig', 
+                     h(<<'read', A.44, id.50, n.51>, sign(<'read', A.44, id.50, n.51>, x.85)>)
+                    >,
+                    x.86)
+       c2    = c2.48
+       id    = id.50
+       n     = n.51
+       pk1   = pk(x.86)
+       pk2   = pk2.53
+       pkA   = pk(x.85)
+       sig   = sign(<'read', A.44, id.50, n.51>, x.85)
+       z     = true
+       z.1   = true
+       z.2   = verify(c2.48,
+                      <'cosig', 
+                       h(<<'read', A.44, id.50, n.51>, sign(<'read', A.44, id.50, n.51>, x.85)>)
+                      >,
+                      pk2.53)
+    
+    4. A     = A.45
+       c1    = c1.48
+       c2    = sign(<'cosig', h(<<'read', A.45, id.51, n.52>, sig.57>)>, x.88)
+       id    = id.51
+       n     = n.52
+       pk1   = pk1.53
+       pk2   = pk(x.88)
+       pkA   = pkA.55
+       sig   = sig.57
+       z     = verify(sig.57, <'read', A.45, id.51, n.52>, pkA.55)
+       z.1   = verify(c1.48,
+                      <'cosig', h(<<'read', A.45, id.51, n.52>, sig.57>)>, pk1.53)
+       z.2   = true
+    
+    5. A     = A.45
+       c1    = c1.48
+       c2    = sign(<'cosig', 
+                     h(<<'read', A.45, id.51, n.52>, sign(<'read', A.45, id.51, n.52>, x.87)>)
+                    >,
+                    x.88)
+       id    = id.51
+       n     = n.52
+       pk1   = pk1.53
+       pk2   = pk(x.88)
+       pkA   = pk(x.87)
+       sig   = sign(<'read', A.45, id.51, n.52>, x.87)
+       z     = true
+       z.1   = verify(c1.48,
+                      <'cosig', 
+                       h(<<'read', A.45, id.51, n.52>, sign(<'read', A.45, id.51, n.52>, x.87)>)
+                      >,
+                      pk1.53)
+       z.2   = true
+    
+    6. A     = A.45
+       c1    = sign(<'cosig', h(<<'read', A.45, id.51, n.52>, sig.57>)>, x.87)
+       c2    = sign(<'cosig', h(<<'read', A.45, id.51, n.52>, sig.57>)>, x.88)
+       id    = id.51
+       n     = n.52
+       pk1   = pk(x.87)
+       pk2   = pk(x.88)
+       pkA   = pkA.55
+       sig   = sig.57
+       z     = verify(sig.57, <'read', A.45, id.51, n.52>, pkA.55)
+       z.1   = true
+       z.2   = true
+    
+    7. A     = A.45
+       c1    = sign(<'cosig', 
+                     h(<<'read', A.45, id.51, n.52>, sign(<'read', A.45, id.51, n.52>, x.86)>)
+                    >,
+                    x.87)
+       c2    = sign(<'cosig', 
+                     h(<<'read', A.45, id.51, n.52>, sign(<'read', A.45, id.51, n.52>, x.86)>)
+                    >,
+                    x.88)
+       id    = id.51
+       n     = n.52
+       pk1   = pk(x.87)
+       pk2   = pk(x.88)
+       pkA   = pk(x.86)
+       sig   = sign(<'read', A.45, id.51, n.52>, x.86)
+       z     = true
+       z.1   = true
+       z.2   = true
+    
+    8. A     = A.48
+       c1    = c1.51
+       c2    = c2.52
+       id    = id.54
+       n     = n.55
+       pk1   = pk1.56
+       pk2   = pk2.57
+       pkA   = pk(x.94)
+       sig   = sign(<'read', A.48, id.54, n.55>, x.94)
+       z     = true
+       z.1   = verify(c1.51,
+                      <'cosig', 
+                       h(<<'read', A.48, id.54, n.55>, sign(<'read', A.48, id.54, n.55>, x.94)>)
+                      >,
+                      pk1.56)
+       z.2   = verify(c2.52,
+                      <'cosig', 
+                       h(<<'read', A.48, id.54, n.55>, sign(<'read', A.48, id.54, n.55>, x.94)>)
+                      >,
+                      pk2.57)
+  */
+
+rule (modulo E) Agent_Combine12:
+   [
+   AgentWait( A, sk, id, n ),
+   In( aenc(<'share', '1', id, sh1(k)>, pk(sk)) ),
+   In( aenc(<'share', '2', id, sh2(k)>, pk(sk)) )
+   ]
+  --[ AgentRead( A, id, k ) ]->
+   [ ]
+
+  /* has exactly the trivial AC variant */
+
+rule (modulo E) Agent_Combine13:
+   [
+   AgentWait( A, sk, id, n ),
+   In( aenc(<'share', '1', id, sh1(k)>, pk(sk)) ),
+   In( aenc(<'share', '3', id, sh3(k)>, pk(sk)) )
+   ]
+  --[ AgentRead( A, id, k ) ]->
+   [ ]
+
+  /* has exactly the trivial AC variant */
+
+rule (modulo E) Agent_Combine23:
+   [
+   AgentWait( A, sk, id, n ),
+   In( aenc(<'share', '2', id, sh2(k)>, pk(sk)) ),
+   In( aenc(<'share', '3', id, sh3(k)>, pk(sk)) )
+   ]
+  --[ AgentRead( A, id, k ) ]->
+   [ ]
+
+  /* has exactly the trivial AC variant */
+
+rule (modulo E) Guardian_Forget:
+   [ !GShare( g, id, s ), !GLtk( g, sk ) ]
+  --[ Forgot( g, id ), Once( <'F', g, id> ) ]->
+   [ Out( <'forget', g, id, sign(<'forget', g, id>, sk)> ) ]
+
+  /* has exactly the trivial AC variant */
+
+lemma executable:
+  exists-trace
+  "∃ A id k #i.
+    ((((AgentRead( A, id, k ) @ #i) ∧ (¬(∃ #r. RevOwner( ) @ #r))) ∧
+      (¬(∃ W #r. RevW( W ) @ #r))) ∧
+     (¬(∃ g #r. RevG( g ) @ #r))) ∧
+    (¬(∃ X #r. RevA( X ) @ #r))"
+/*
+guarded formula characterizing all satisfying traces:
+"∃ A id k #i.
+  (AgentRead( A, id, k ) @ #i)
+ ∧
+  (∀ #r. (RevOwner( ) @ #r) ⇒ ⊥) ∧
+  (∀ W #r. (RevW( W ) @ #r) ⇒ ⊥) ∧
+  (∀ g #r. (RevG( g ) @ #r) ⇒ ⊥) ∧
+  (∀ X #r. (RevA( X ) @ #r) ⇒ ⊥)"
+*/
+by sorry
+
+lemma executable_forget_then_read_other:
+  exists-trace
+  "∃ A id id2 k g #f #i.
+    (((((Forgot( g, id ) @ #f) ∧ (AgentRead( A, id2, k ) @ #i)) ∧
+       (#f < #i)) ∧
+      (¬(id = id2))) ∧
+     (¬(∃ X #r. RevA( X ) @ #r))) ∧
+    (¬(∃ g2 #r. RevG( g2 ) @ #r))"
+/*
+guarded formula characterizing all satisfying traces:
+"∃ A id id2 k g #f #i.
+  (Forgot( g, id ) @ #f) ∧ (AgentRead( A, id2, k ) @ #i)
+ ∧
+  (#f < #i) ∧
+  (¬(id = id2)) ∧
+  (∀ X #r. (RevA( X ) @ #r) ⇒ ⊥) ∧
+  (∀ g2 #r. (RevG( g2 ) @ #r) ⇒ ⊥)"
+*/
+by sorry
+
+lemma S1_no_read_without_trace:
+  all-traces
+  "∀ id k #s #j.
+    ((Record( id, k ) @ #s) ∧ (K( k ) @ #j)) ⇒
+    ((((∃ A n skA W #a #w.
+         (((AgentKey( A, skA ) @ #a) ∧
+           (WSaw( W, h(<<'read', A, id, n>, sign(<'read', A, id, n>, skA)>)
+            ) @ #w)) ∧
+          (#w < #j)) ∧
+         (¬(∃ #r. RevW( W ) @ #r))) ∨
+       (∃ W1 W2 #r1 #r2.
+         ((RevW( W1 ) @ #r1) ∧ (RevW( W2 ) @ #r2)) ∧ (¬(W1 = W2)))) ∨
+      (∃ g1 g2 #r1 #r2.
+        ((RevG( g1 ) @ #r1) ∧ (RevG( g2 ) @ #r2)) ∧ (¬(g1 = g2)))) ∨
+     (∃ #r. RevOwner( ) @ #r))"
+/*
+guarded formula characterizing all counter-examples:
+"∃ id k #s #j.
+  (Record( id, k ) @ #s) ∧ (K( k ) @ #j)
+ ∧
+  (∀ A n skA W #a #w.
+    (AgentKey( A, skA ) @ #a) ∧
+    (WSaw( W, h(<<'read', A, id, n>, sign(<'read', A, id, n>, skA)>) ) @ #w)
+   ⇒
+    ((¬(#w < #j)) ∨ (∃ #r. (RevW( W ) @ #r)))) ∧
+  (∀ W1 W2 #r1 #r2. (RevW( W1 ) @ #r1) ∧ (RevW( W2 ) @ #r2) ⇒ W1 = W2) ∧
+  (∀ g1 g2 #r1 #r2. (RevG( g1 ) @ #r1) ∧ (RevG( g2 ) @ #r2) ⇒ g1 = g2) ∧
+  (∀ #r. (RevOwner( ) @ #r) ⇒ ⊥)"
+*/
+by sorry
+
+lemma S1_honest_agent:
+  all-traces
+  "∀ A id k #s #j.
+    ((Record( id, k ) @ #s) ∧ (AgentRead( A, id, k ) @ #j)) ⇒
+    ((((∃ B n skB W #a #w.
+         (((AgentKey( B, skB ) @ #a) ∧
+           (WSaw( W, h(<<'read', B, id, n>, sign(<'read', B, id, n>, skB)>)
+            ) @ #w)) ∧
+          (#w < #j)) ∧
+         (¬(∃ #r. RevW( W ) @ #r))) ∨
+       (∃ W1 W2 #r1 #r2.
+         ((RevW( W1 ) @ #r1) ∧ (RevW( W2 ) @ #r2)) ∧ (¬(W1 = W2)))) ∨
+      (∃ g1 g2 #r1 #r2.
+        ((RevG( g1 ) @ #r1) ∧ (RevG( g2 ) @ #r2)) ∧ (¬(g1 = g2)))) ∨
+     (∃ #r. RevOwner( ) @ #r))"
+/*
+guarded formula characterizing all counter-examples:
+"∃ A id k #s #j.
+  (Record( id, k ) @ #s) ∧ (AgentRead( A, id, k ) @ #j)
+ ∧
+  (∀ B n skB W #a #w.
+    (AgentKey( B, skB ) @ #a) ∧
+    (WSaw( W, h(<<'read', B, id, n>, sign(<'read', B, id, n>, skB)>) ) @ #w)
+   ⇒
+    ((¬(#w < #j)) ∨ (∃ #r. (RevW( W ) @ #r)))) ∧
+  (∀ W1 W2 #r1 #r2. (RevW( W1 ) @ #r1) ∧ (RevW( W2 ) @ #r2) ⇒ W1 = W2) ∧
+  (∀ g1 g2 #r1 #r2. (RevG( g1 ) @ #r1) ∧ (RevG( g2 ) @ #r2) ⇒ g1 = g2) ∧
+  (∀ #r. (RevOwner( ) @ #r) ⇒ ⊥)"
+*/
+by sorry
+
+lemma T_one_guardian_not_enough:
+  all-traces
+  "∀ id k g #s #j #r.
+    (((Record( id, k ) @ #s) ∧ (K( k ) @ #j)) ∧ (RevG( g ) @ #r)) ⇒
+    ((((∃ A n skA W #a #w.
+         (((AgentKey( A, skA ) @ #a) ∧
+           (WSaw( W, h(<<'read', A, id, n>, sign(<'read', A, id, n>, skA)>)
+            ) @ #w)) ∧
+          (#w < #j)) ∧
+         (¬(∃ #r2. RevW( W ) @ #r2))) ∨
+       (∃ g2 #r2. (RevG( g2 ) @ #r2) ∧ (¬(g = g2)))) ∨
+      (∃ W1 W2 #r1 #r2.
+        ((RevW( W1 ) @ #r1) ∧ (RevW( W2 ) @ #r2)) ∧ (¬(W1 = W2)))) ∨
+     (∃ #r2. RevOwner( ) @ #r2))"
+/*
+guarded formula characterizing all counter-examples:
+"∃ id k g #s #j #r.
+  (Record( id, k ) @ #s) ∧ (K( k ) @ #j) ∧ (RevG( g ) @ #r)
+ ∧
+  (∀ A n skA W #a #w.
+    (AgentKey( A, skA ) @ #a) ∧
+    (WSaw( W, h(<<'read', A, id, n>, sign(<'read', A, id, n>, skA)>) ) @ #w)
+   ⇒
+    ((¬(#w < #j)) ∨ (∃ #r2. (RevW( W ) @ #r2)))) ∧
+  (∀ g2 #r2. (RevG( g2 ) @ #r2) ⇒ g = g2) ∧
+  (∀ W1 W2 #r1 #r2. (RevW( W1 ) @ #r1) ∧ (RevW( W2 ) @ #r2) ⇒ W1 = W2) ∧
+  (∀ #r2. (RevOwner( ) @ #r2) ⇒ ⊥)"
+*/
+by sorry
+
+lemma T_two_guardians_suffice:
+  exists-trace
+  "∃ id k #s #j.
+    (((Record( id, k ) @ #s) ∧ (K( k ) @ #j)) ∧
+     (¬(∃ W e #w. WSaw( W, e ) @ #w))) ∧
+    (¬(∃ #r. RevOwner( ) @ #r))"
+/*
+guarded formula characterizing all satisfying traces:
+"∃ id k #s #j.
+  (Record( id, k ) @ #s) ∧ (K( k ) @ #j)
+ ∧
+  (∀ W e #w. (WSaw( W, e ) @ #w) ⇒ ⊥) ∧ (∀ #r. (RevOwner( ) @ #r) ⇒ ⊥)"
+*/
+by sorry
+
+lemma wsaw_in_trust_set [reuse]:
+  all-traces
+  "∀ W e #i.
+    (WSaw( W, e ) @ #i) ⇒ (((W = 'W1') ∨ (W = 'W2')) ∨ (W = 'W3'))"
+/*
+guarded formula characterizing all counter-examples:
+"∃ W e #i.
+  (WSaw( W, e ) @ #i) ∧ (¬(W = 'W1')) ∧ (¬(W = 'W2')) ∧ (¬(W = 'W3'))"
+*/
+by sorry
+
+lemma gserve_in_trust_set [reuse]:
+  all-traces
+  "∀ g id e W1 W2 #r.
+    (GServe( g, id, e, W1, W2 ) @ #r) ⇒
+    (((((W1 = 'W1') ∨ (W1 = 'W2')) ∨ (W1 = 'W3')) ∧
+      (((W2 = 'W1') ∨ (W2 = 'W2')) ∨ (W2 = 'W3'))) ∧
+     (¬(W1 = W2)))"
+/*
+guarded formula characterizing all counter-examples:
+"∃ g id e W1 W2 #r.
+  (GServe( g, id, e, W1, W2 ) @ #r)
+ ∧
+  (((¬(W1 = 'W1')) ∧ (¬(W1 = 'W2')) ∧ (¬(W1 = 'W3'))) ∨
+   ((¬(W2 = 'W1')) ∧ (¬(W2 = 'W2')) ∧ (¬(W2 = 'W3'))) ∨
+   (W1 = W2))"
+*/
+by sorry
+
+lemma cosig_auth [reuse]:
+  all-traces
+  "∀ g id e W1 W2 #r.
+    (GServe( g, id, e, W1, W2 ) @ #r) ⇒
+    (((∃ #y. (WSaw( W1, e ) @ #y) ∧ (#y < #r)) ∨ (∃ #q. RevW( W1 ) @ #q)) ∧
+     ((∃ #y. (WSaw( W2, e ) @ #y) ∧ (#y < #r)) ∨ (∃ #q. RevW( W2 ) @ #q)))"
+/*
+guarded formula characterizing all counter-examples:
+"∃ g id e W1 W2 #r.
+  (GServe( g, id, e, W1, W2 ) @ #r)
+ ∧
+  (((∀ #y. (WSaw( W1, e ) @ #y) ⇒ ¬(#y < #r)) ∧
+    (∀ #q. (RevW( W1 ) @ #q) ⇒ ⊥)) ∨
+   ((∀ #y. (WSaw( W2, e ) @ #y) ⇒ ¬(#y < #r)) ∧
+    (∀ #q. (RevW( W2 ) @ #q) ⇒ ⊥)))"
+*/
+simplify
+solve( ((∀ #y.
+          (WSaw( W1, h(<<'read', A, id, n>, sign(<'read', A, id, n>, x)>) ) @ #y)
+         ⇒
+          ¬(#y < #r)) ∧
+        (∀ #q. (RevW( W1 ) @ #q) ⇒ ⊥))  ∥
+       ((∀ #y.
+          (WSaw( W2, h(<<'read', A, id, n>, sign(<'read', A, id, n>, x)>) ) @ #y)
+         ⇒
+          ¬(#y < #r)) ∧
+        (∀ #q. (RevW( W2 ) @ #q) ⇒ ⊥)) )
+  case case_1
+  solve( (W1 = 'W1')  ∥ (W1 = 'W2')  ∥ (W1 = 'W3') )
+    case case_1
+    solve( (W2 = 'W1')  ∥ (W2 = 'W2')  ∥ (W2 = 'W3') )
+      case case_1
+      by contradiction /* from formulas */
+    next
+      case case_2
+      solve( !GShare( g, id, s ) ▶₀ #r )
+        case Owner_NewRecord_case_1
+        solve( !APk( A, pk(x) ) ▶₁ #r )
+          case Register_Agent
+          solve( !WPk( 'W1', pk(x) ) ▶₂ #r )
+            case Register_Witness
+            solve( !WPk( 'W2', pk(x) ) ▶₃ #r )
+              case Register_Witness
+              solve( !KU( sign(<'read', $A, ~id, n>, ~sk) ) @ #vk.9 )
+                case Agent_Request
+                solve( !KU( sign(<'cosig', 
+                                  h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                                 ~sk.1)
+                       ) @ #vk.11 )
+                  case Witness_Cosign
+                  by contradiction /* from formulas */
+                next
+                  case c_sign
+                  solve( !KU( ~sk.1 ) @ #vk.14 )
+                    case Reveal_Witness
+                    by contradiction /* from formulas */
+                  qed
+                qed
+              next
+                case c_sign
+                solve( !KU( ~sk ) @ #vk.13 )
+                  case Reveal_Agent
+                  solve( !KU( sign(<'cosig', 
+                                    h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                                   ~sk.1)
+                         ) @ #vk.12 )
+                    case Witness_Cosign
+                    by contradiction /* from formulas */
+                  next
+                    case c_sign
+                    solve( !KU( ~sk.1 ) @ #vk.15 )
+                      case Reveal_Witness
+                      by contradiction /* from formulas */
+                    qed
+                  qed
+                qed
+              qed
+            qed
+          qed
+        qed
+      next
+        case Owner_NewRecord_case_2
+        solve( !APk( A, pk(x) ) ▶₁ #r )
+          case Register_Agent
+          solve( !WPk( 'W1', pk(x) ) ▶₂ #r )
+            case Register_Witness
+            solve( !WPk( 'W2', pk(x) ) ▶₃ #r )
+              case Register_Witness
+              solve( !KU( sign(<'read', $A, ~id, n>, ~sk) ) @ #vk.9 )
+                case Agent_Request
+                solve( !KU( sign(<'cosig', 
+                                  h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                                 ~sk.1)
+                       ) @ #vk.11 )
+                  case Witness_Cosign
+                  by contradiction /* from formulas */
+                next
+                  case c_sign
+                  solve( !KU( ~sk.1 ) @ #vk.14 )
+                    case Reveal_Witness
+                    by contradiction /* from formulas */
+                  qed
+                qed
+              next
+                case c_sign
+                solve( !KU( ~sk ) @ #vk.13 )
+                  case Reveal_Agent
+                  solve( !KU( sign(<'cosig', 
+                                    h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                                   ~sk.1)
+                         ) @ #vk.12 )
+                    case Witness_Cosign
+                    by contradiction /* from formulas */
+                  next
+                    case c_sign
+                    solve( !KU( ~sk.1 ) @ #vk.15 )
+                      case Reveal_Witness
+                      by contradiction /* from formulas */
+                    qed
+                  qed
+                qed
+              qed
+            qed
+          qed
+        qed
+      next
+        case Owner_NewRecord_case_3
+        solve( !APk( A, pk(x) ) ▶₁ #r )
+          case Register_Agent
+          solve( !WPk( 'W1', pk(x) ) ▶₂ #r )
+            case Register_Witness
+            solve( !WPk( 'W2', pk(x) ) ▶₃ #r )
+              case Register_Witness
+              solve( !KU( sign(<'read', $A, ~id, n>, ~sk) ) @ #vk.9 )
+                case Agent_Request
+                solve( !KU( sign(<'cosig', 
+                                  h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                                 ~sk.1)
+                       ) @ #vk.11 )
+                  case Witness_Cosign
+                  by contradiction /* from formulas */
+                next
+                  case c_sign
+                  solve( !KU( ~sk.1 ) @ #vk.14 )
+                    case Reveal_Witness
+                    by contradiction /* from formulas */
+                  qed
+                qed
+              next
+                case c_sign
+                solve( !KU( ~sk ) @ #vk.13 )
+                  case Reveal_Agent
+                  solve( !KU( sign(<'cosig', 
+                                    h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                                   ~sk.1)
+                         ) @ #vk.12 )
+                    case Witness_Cosign
+                    by contradiction /* from formulas */
+                  next
+                    case c_sign
+                    solve( !KU( ~sk.1 ) @ #vk.15 )
+                      case Reveal_Witness
+                      by contradiction /* from formulas */
+                    qed
+                  qed
+                qed
+              qed
+            qed
+          qed
+        qed
+      qed
+    next
+      case case_3
+      solve( !GShare( g, id, s ) ▶₀ #r )
+        case Owner_NewRecord_case_1
+        solve( !APk( A, pk(x) ) ▶₁ #r )
+          case Register_Agent
+          solve( !WPk( 'W1', pk(x) ) ▶₂ #r )
+            case Register_Witness
+            solve( !WPk( 'W3', pk(x) ) ▶₃ #r )
+              case Register_Witness
+              solve( !KU( sign(<'read', $A, ~id, n>, ~sk) ) @ #vk.9 )
+                case Agent_Request
+                solve( !KU( sign(<'cosig', 
+                                  h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                                 ~sk.1)
+                       ) @ #vk.11 )
+                  case Witness_Cosign
+                  by contradiction /* from formulas */
+                next
+                  case c_sign
+                  solve( !KU( ~sk.1 ) @ #vk.14 )
+                    case Reveal_Witness
+                    by contradiction /* from formulas */
+                  qed
+                qed
+              next
+                case c_sign
+                solve( !KU( ~sk ) @ #vk.13 )
+                  case Reveal_Agent
+                  solve( !KU( sign(<'cosig', 
+                                    h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                                   ~sk.1)
+                         ) @ #vk.12 )
+                    case Witness_Cosign
+                    by contradiction /* from formulas */
+                  next
+                    case c_sign
+                    solve( !KU( ~sk.1 ) @ #vk.15 )
+                      case Reveal_Witness
+                      by contradiction /* from formulas */
+                    qed
+                  qed
+                qed
+              qed
+            qed
+          qed
+        qed
+      next
+        case Owner_NewRecord_case_2
+        solve( !APk( A, pk(x) ) ▶₁ #r )
+          case Register_Agent
+          solve( !WPk( 'W1', pk(x) ) ▶₂ #r )
+            case Register_Witness
+            solve( !WPk( 'W3', pk(x) ) ▶₃ #r )
+              case Register_Witness
+              solve( !KU( sign(<'read', $A, ~id, n>, ~sk) ) @ #vk.9 )
+                case Agent_Request
+                solve( !KU( sign(<'cosig', 
+                                  h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                                 ~sk.1)
+                       ) @ #vk.11 )
+                  case Witness_Cosign
+                  by contradiction /* from formulas */
+                next
+                  case c_sign
+                  solve( !KU( ~sk.1 ) @ #vk.14 )
+                    case Reveal_Witness
+                    by contradiction /* from formulas */
+                  qed
+                qed
+              next
+                case c_sign
+                solve( !KU( ~sk ) @ #vk.13 )
+                  case Reveal_Agent
+                  solve( !KU( sign(<'cosig', 
+                                    h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                                   ~sk.1)
+                         ) @ #vk.12 )
+                    case Witness_Cosign
+                    by contradiction /* from formulas */
+                  next
+                    case c_sign
+                    solve( !KU( ~sk.1 ) @ #vk.15 )
+                      case Reveal_Witness
+                      by contradiction /* from formulas */
+                    qed
+                  qed
+                qed
+              qed
+            qed
+          qed
+        qed
+      next
+        case Owner_NewRecord_case_3
+        solve( !APk( A, pk(x) ) ▶₁ #r )
+          case Register_Agent
+          solve( !WPk( 'W1', pk(x) ) ▶₂ #r )
+            case Register_Witness
+            solve( !WPk( 'W3', pk(x) ) ▶₃ #r )
+              case Register_Witness
+              solve( !KU( sign(<'read', $A, ~id, n>, ~sk) ) @ #vk.9 )
+                case Agent_Request
+                solve( !KU( sign(<'cosig', 
+                                  h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                                 ~sk.1)
+                       ) @ #vk.11 )
+                  case Witness_Cosign
+                  by contradiction /* from formulas */
+                next
+                  case c_sign
+                  solve( !KU( ~sk.1 ) @ #vk.14 )
+                    case Reveal_Witness
+                    by contradiction /* from formulas */
+                  qed
+                qed
+              next
+                case c_sign
+                solve( !KU( ~sk ) @ #vk.13 )
+                  case Reveal_Agent
+                  solve( !KU( sign(<'cosig', 
+                                    h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                                   ~sk.1)
+                         ) @ #vk.12 )
+                    case Witness_Cosign
+                    by contradiction /* from formulas */
+                  next
+                    case c_sign
+                    solve( !KU( ~sk.1 ) @ #vk.15 )
+                      case Reveal_Witness
+                      by contradiction /* from formulas */
+                    qed
+                  qed
+                qed
+              qed
+            qed
+          qed
+        qed
+      qed
+    qed
+  next
+    case case_2
+    solve( (W2 = 'W1')  ∥ (W2 = 'W2')  ∥ (W2 = 'W3') )
+      case case_1
+      solve( !GShare( g, id, s ) ▶₀ #r )
+        case Owner_NewRecord_case_1
+        solve( !APk( A, pk(x) ) ▶₁ #r )
+          case Register_Agent
+          solve( !WPk( 'W2', pk(x) ) ▶₂ #r )
+            case Register_Witness
+            solve( !WPk( 'W1', pk(x) ) ▶₃ #r )
+              case Register_Witness
+              solve( !KU( sign(<'read', $A, ~id, n>, ~sk) ) @ #vk.9 )
+                case Agent_Request
+                solve( !KU( sign(<'cosig', 
+                                  h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                                 ~sk.1)
+                       ) @ #vk.11 )
+                  case Witness_Cosign
+                  by contradiction /* from formulas */
+                next
+                  case c_sign
+                  solve( !KU( ~sk.1 ) @ #vk.14 )
+                    case Reveal_Witness
+                    by contradiction /* from formulas */
+                  qed
+                qed
+              next
+                case c_sign
+                solve( !KU( ~sk ) @ #vk.13 )
+                  case Reveal_Agent
+                  solve( !KU( sign(<'cosig', 
+                                    h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                                   ~sk.1)
+                         ) @ #vk.12 )
+                    case Witness_Cosign
+                    by contradiction /* from formulas */
+                  next
+                    case c_sign
+                    solve( !KU( ~sk.1 ) @ #vk.15 )
+                      case Reveal_Witness
+                      by contradiction /* from formulas */
+                    qed
+                  qed
+                qed
+              qed
+            qed
+          qed
+        qed
+      next
+        case Owner_NewRecord_case_2
+        solve( !APk( A, pk(x) ) ▶₁ #r )
+          case Register_Agent
+          solve( !WPk( 'W2', pk(x) ) ▶₂ #r )
+            case Register_Witness
+            solve( !WPk( 'W1', pk(x) ) ▶₃ #r )
+              case Register_Witness
+              solve( !KU( sign(<'read', $A, ~id, n>, ~sk) ) @ #vk.9 )
+                case Agent_Request
+                solve( !KU( sign(<'cosig', 
+                                  h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                                 ~sk.1)
+                       ) @ #vk.11 )
+                  case Witness_Cosign
+                  by contradiction /* from formulas */
+                next
+                  case c_sign
+                  solve( !KU( ~sk.1 ) @ #vk.14 )
+                    case Reveal_Witness
+                    by contradiction /* from formulas */
+                  qed
+                qed
+              next
+                case c_sign
+                solve( !KU( ~sk ) @ #vk.13 )
+                  case Reveal_Agent
+                  solve( !KU( sign(<'cosig', 
+                                    h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                                   ~sk.1)
+                         ) @ #vk.12 )
+                    case Witness_Cosign
+                    by contradiction /* from formulas */
+                  next
+                    case c_sign
+                    solve( !KU( ~sk.1 ) @ #vk.15 )
+                      case Reveal_Witness
+                      by contradiction /* from formulas */
+                    qed
+                  qed
+                qed
+              qed
+            qed
+          qed
+        qed
+      next
+        case Owner_NewRecord_case_3
+        solve( !APk( A, pk(x) ) ▶₁ #r )
+          case Register_Agent
+          solve( !WPk( 'W2', pk(x) ) ▶₂ #r )
+            case Register_Witness
+            solve( !WPk( 'W1', pk(x) ) ▶₃ #r )
+              case Register_Witness
+              solve( !KU( sign(<'read', $A, ~id, n>, ~sk) ) @ #vk.9 )
+                case Agent_Request
+                solve( !KU( sign(<'cosig', 
+                                  h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                                 ~sk.1)
+                       ) @ #vk.11 )
+                  case Witness_Cosign
+                  by contradiction /* from formulas */
+                next
+                  case c_sign
+                  solve( !KU( ~sk.1 ) @ #vk.14 )
+                    case Reveal_Witness
+                    by contradiction /* from formulas */
+                  qed
+                qed
+              next
+                case c_sign
+                solve( !KU( ~sk ) @ #vk.13 )
+                  case Reveal_Agent
+                  solve( !KU( sign(<'cosig', 
+                                    h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                                   ~sk.1)
+                         ) @ #vk.12 )
+                    case Witness_Cosign
+                    by contradiction /* from formulas */
+                  next
+                    case c_sign
+                    solve( !KU( ~sk.1 ) @ #vk.15 )
+                      case Reveal_Witness
+                      by contradiction /* from formulas */
+                    qed
+                  qed
+                qed
+              qed
+            qed
+          qed
+        qed
+      qed
+    next
+      case case_2
+      by contradiction /* from formulas */
+    next
+      case case_3
+      solve( !GShare( g, id, s ) ▶₀ #r )
+        case Owner_NewRecord_case_1
+        solve( !APk( A, pk(x) ) ▶₁ #r )
+          case Register_Agent
+          solve( !WPk( 'W2', pk(x) ) ▶₂ #r )
+            case Register_Witness
+            solve( !WPk( 'W3', pk(x) ) ▶₃ #r )
+              case Register_Witness
+              solve( !KU( sign(<'read', $A, ~id, n>, ~sk) ) @ #vk.9 )
+                case Agent_Request
+                solve( !KU( sign(<'cosig', 
+                                  h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                                 ~sk.1)
+                       ) @ #vk.11 )
+                  case Witness_Cosign
+                  by contradiction /* from formulas */
+                next
+                  case c_sign
+                  solve( !KU( ~sk.1 ) @ #vk.14 )
+                    case Reveal_Witness
+                    by contradiction /* from formulas */
+                  qed
+                qed
+              next
+                case c_sign
+                solve( !KU( ~sk ) @ #vk.13 )
+                  case Reveal_Agent
+                  solve( !KU( sign(<'cosig', 
+                                    h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                                   ~sk.1)
+                         ) @ #vk.12 )
+                    case Witness_Cosign
+                    by contradiction /* from formulas */
+                  next
+                    case c_sign
+                    solve( !KU( ~sk.1 ) @ #vk.15 )
+                      case Reveal_Witness
+                      by contradiction /* from formulas */
+                    qed
+                  qed
+                qed
+              qed
+            qed
+          qed
+        qed
+      next
+        case Owner_NewRecord_case_2
+        solve( !APk( A, pk(x) ) ▶₁ #r )
+          case Register_Agent
+          solve( !WPk( 'W2', pk(x) ) ▶₂ #r )
+            case Register_Witness
+            solve( !WPk( 'W3', pk(x) ) ▶₃ #r )
+              case Register_Witness
+              solve( !KU( sign(<'read', $A, ~id, n>, ~sk) ) @ #vk.9 )
+                case Agent_Request
+                solve( !KU( sign(<'cosig', 
+                                  h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                                 ~sk.1)
+                       ) @ #vk.11 )
+                  case Witness_Cosign
+                  by contradiction /* from formulas */
+                next
+                  case c_sign
+                  solve( !KU( ~sk.1 ) @ #vk.14 )
+                    case Reveal_Witness
+                    by contradiction /* from formulas */
+                  qed
+                qed
+              next
+                case c_sign
+                solve( !KU( ~sk ) @ #vk.13 )
+                  case Reveal_Agent
+                  solve( !KU( sign(<'cosig', 
+                                    h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                                   ~sk.1)
+                         ) @ #vk.12 )
+                    case Witness_Cosign
+                    by contradiction /* from formulas */
+                  next
+                    case c_sign
+                    solve( !KU( ~sk.1 ) @ #vk.15 )
+                      case Reveal_Witness
+                      by contradiction /* from formulas */
+                    qed
+                  qed
+                qed
+              qed
+            qed
+          qed
+        qed
+      next
+        case Owner_NewRecord_case_3
+        solve( !APk( A, pk(x) ) ▶₁ #r )
+          case Register_Agent
+          solve( !WPk( 'W2', pk(x) ) ▶₂ #r )
+            case Register_Witness
+            solve( !WPk( 'W3', pk(x) ) ▶₃ #r )
+              case Register_Witness
+              solve( !KU( sign(<'read', $A, ~id, n>, ~sk) ) @ #vk.9 )
+                case Agent_Request
+                solve( !KU( sign(<'cosig', 
+                                  h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                                 ~sk.1)
+                       ) @ #vk.11 )
+                  case Witness_Cosign
+                  by contradiction /* from formulas */
+                next
+                  case c_sign
+                  solve( !KU( ~sk.1 ) @ #vk.14 )
+                    case Reveal_Witness
+                    by contradiction /* from formulas */
+                  qed
+                qed
+              next
+                case c_sign
+                solve( !KU( ~sk ) @ #vk.13 )
+                  case Reveal_Agent
+                  solve( !KU( sign(<'cosig', 
+                                    h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                                   ~sk.1)
+                         ) @ #vk.12 )
+                    case Witness_Cosign
+                    by contradiction /* from formulas */
+                  next
+                    case c_sign
+                    solve( !KU( ~sk.1 ) @ #vk.15 )
+                      case Reveal_Witness
+                      by contradiction /* from formulas */
+                    qed
+                  qed
+                qed
+              qed
+            qed
+          qed
+        qed
+      qed
+    qed
+  next
+    case case_3
+    solve( (W2 = 'W1')  ∥ (W2 = 'W2')  ∥ (W2 = 'W3') )
+      case case_1
+      solve( !GShare( g, id, s ) ▶₀ #r )
+        case Owner_NewRecord_case_1
+        solve( !APk( A, pk(x) ) ▶₁ #r )
+          case Register_Agent
+          solve( !WPk( 'W3', pk(x) ) ▶₂ #r )
+            case Register_Witness
+            solve( !WPk( 'W1', pk(x) ) ▶₃ #r )
+              case Register_Witness
+              solve( !KU( sign(<'read', $A, ~id, n>, ~sk) ) @ #vk.9 )
+                case Agent_Request
+                solve( !KU( sign(<'cosig', 
+                                  h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                                 ~sk.1)
+                       ) @ #vk.11 )
+                  case Witness_Cosign
+                  by contradiction /* from formulas */
+                next
+                  case c_sign
+                  solve( !KU( ~sk.1 ) @ #vk.14 )
+                    case Reveal_Witness
+                    by contradiction /* from formulas */
+                  qed
+                qed
+              next
+                case c_sign
+                solve( !KU( ~sk ) @ #vk.13 )
+                  case Reveal_Agent
+                  solve( !KU( sign(<'cosig', 
+                                    h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                                   ~sk.1)
+                         ) @ #vk.12 )
+                    case Witness_Cosign
+                    by contradiction /* from formulas */
+                  next
+                    case c_sign
+                    solve( !KU( ~sk.1 ) @ #vk.15 )
+                      case Reveal_Witness
+                      by contradiction /* from formulas */
+                    qed
+                  qed
+                qed
+              qed
+            qed
+          qed
+        qed
+      next
+        case Owner_NewRecord_case_2
+        solve( !APk( A, pk(x) ) ▶₁ #r )
+          case Register_Agent
+          solve( !WPk( 'W3', pk(x) ) ▶₂ #r )
+            case Register_Witness
+            solve( !WPk( 'W1', pk(x) ) ▶₃ #r )
+              case Register_Witness
+              solve( !KU( sign(<'read', $A, ~id, n>, ~sk) ) @ #vk.9 )
+                case Agent_Request
+                solve( !KU( sign(<'cosig', 
+                                  h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                                 ~sk.1)
+                       ) @ #vk.11 )
+                  case Witness_Cosign
+                  by contradiction /* from formulas */
+                next
+                  case c_sign
+                  solve( !KU( ~sk.1 ) @ #vk.14 )
+                    case Reveal_Witness
+                    by contradiction /* from formulas */
+                  qed
+                qed
+              next
+                case c_sign
+                solve( !KU( ~sk ) @ #vk.13 )
+                  case Reveal_Agent
+                  solve( !KU( sign(<'cosig', 
+                                    h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                                   ~sk.1)
+                         ) @ #vk.12 )
+                    case Witness_Cosign
+                    by contradiction /* from formulas */
+                  next
+                    case c_sign
+                    solve( !KU( ~sk.1 ) @ #vk.15 )
+                      case Reveal_Witness
+                      by contradiction /* from formulas */
+                    qed
+                  qed
+                qed
+              qed
+            qed
+          qed
+        qed
+      next
+        case Owner_NewRecord_case_3
+        solve( !APk( A, pk(x) ) ▶₁ #r )
+          case Register_Agent
+          solve( !WPk( 'W3', pk(x) ) ▶₂ #r )
+            case Register_Witness
+            solve( !WPk( 'W1', pk(x) ) ▶₃ #r )
+              case Register_Witness
+              solve( !KU( sign(<'read', $A, ~id, n>, ~sk) ) @ #vk.9 )
+                case Agent_Request
+                solve( !KU( sign(<'cosig', 
+                                  h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                                 ~sk.1)
+                       ) @ #vk.11 )
+                  case Witness_Cosign
+                  by contradiction /* from formulas */
+                next
+                  case c_sign
+                  solve( !KU( ~sk.1 ) @ #vk.14 )
+                    case Reveal_Witness
+                    by contradiction /* from formulas */
+                  qed
+                qed
+              next
+                case c_sign
+                solve( !KU( ~sk ) @ #vk.13 )
+                  case Reveal_Agent
+                  solve( !KU( sign(<'cosig', 
+                                    h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                                   ~sk.1)
+                         ) @ #vk.12 )
+                    case Witness_Cosign
+                    by contradiction /* from formulas */
+                  next
+                    case c_sign
+                    solve( !KU( ~sk.1 ) @ #vk.15 )
+                      case Reveal_Witness
+                      by contradiction /* from formulas */
+                    qed
+                  qed
+                qed
+              qed
+            qed
+          qed
+        qed
+      qed
+    next
+      case case_2
+      solve( !GShare( g, id, s ) ▶₀ #r )
+        case Owner_NewRecord_case_1
+        solve( !APk( A, pk(x) ) ▶₁ #r )
+          case Register_Agent
+          solve( !WPk( 'W3', pk(x) ) ▶₂ #r )
+            case Register_Witness
+            solve( !WPk( 'W2', pk(x) ) ▶₃ #r )
+              case Register_Witness
+              solve( !KU( sign(<'read', $A, ~id, n>, ~sk) ) @ #vk.9 )
+                case Agent_Request
+                solve( !KU( sign(<'cosig', 
+                                  h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                                 ~sk.1)
+                       ) @ #vk.11 )
+                  case Witness_Cosign
+                  by contradiction /* from formulas */
+                next
+                  case c_sign
+                  solve( !KU( ~sk.1 ) @ #vk.14 )
+                    case Reveal_Witness
+                    by contradiction /* from formulas */
+                  qed
+                qed
+              next
+                case c_sign
+                solve( !KU( ~sk ) @ #vk.13 )
+                  case Reveal_Agent
+                  solve( !KU( sign(<'cosig', 
+                                    h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                                   ~sk.1)
+                         ) @ #vk.12 )
+                    case Witness_Cosign
+                    by contradiction /* from formulas */
+                  next
+                    case c_sign
+                    solve( !KU( ~sk.1 ) @ #vk.15 )
+                      case Reveal_Witness
+                      by contradiction /* from formulas */
+                    qed
+                  qed
+                qed
+              qed
+            qed
+          qed
+        qed
+      next
+        case Owner_NewRecord_case_2
+        solve( !APk( A, pk(x) ) ▶₁ #r )
+          case Register_Agent
+          solve( !WPk( 'W3', pk(x) ) ▶₂ #r )
+            case Register_Witness
+            solve( !WPk( 'W2', pk(x) ) ▶₃ #r )
+              case Register_Witness
+              solve( !KU( sign(<'read', $A, ~id, n>, ~sk) ) @ #vk.9 )
+                case Agent_Request
+                solve( !KU( sign(<'cosig', 
+                                  h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                                 ~sk.1)
+                       ) @ #vk.11 )
+                  case Witness_Cosign
+                  by contradiction /* from formulas */
+                next
+                  case c_sign
+                  solve( !KU( ~sk.1 ) @ #vk.14 )
+                    case Reveal_Witness
+                    by contradiction /* from formulas */
+                  qed
+                qed
+              next
+                case c_sign
+                solve( !KU( ~sk ) @ #vk.13 )
+                  case Reveal_Agent
+                  solve( !KU( sign(<'cosig', 
+                                    h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                                   ~sk.1)
+                         ) @ #vk.12 )
+                    case Witness_Cosign
+                    by contradiction /* from formulas */
+                  next
+                    case c_sign
+                    solve( !KU( ~sk.1 ) @ #vk.15 )
+                      case Reveal_Witness
+                      by contradiction /* from formulas */
+                    qed
+                  qed
+                qed
+              qed
+            qed
+          qed
+        qed
+      next
+        case Owner_NewRecord_case_3
+        solve( !APk( A, pk(x) ) ▶₁ #r )
+          case Register_Agent
+          solve( !WPk( 'W3', pk(x) ) ▶₂ #r )
+            case Register_Witness
+            solve( !WPk( 'W2', pk(x) ) ▶₃ #r )
+              case Register_Witness
+              solve( !KU( sign(<'read', $A, ~id, n>, ~sk) ) @ #vk.9 )
+                case Agent_Request
+                solve( !KU( sign(<'cosig', 
+                                  h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                                 ~sk.1)
+                       ) @ #vk.11 )
+                  case Witness_Cosign
+                  by contradiction /* from formulas */
+                next
+                  case c_sign
+                  solve( !KU( ~sk.1 ) @ #vk.14 )
+                    case Reveal_Witness
+                    by contradiction /* from formulas */
+                  qed
+                qed
+              next
+                case c_sign
+                solve( !KU( ~sk ) @ #vk.13 )
+                  case Reveal_Agent
+                  solve( !KU( sign(<'cosig', 
+                                    h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                                   ~sk.1)
+                         ) @ #vk.12 )
+                    case Witness_Cosign
+                    by contradiction /* from formulas */
+                  next
+                    case c_sign
+                    solve( !KU( ~sk.1 ) @ #vk.15 )
+                      case Reveal_Witness
+                      by contradiction /* from formulas */
+                    qed
+                  qed
+                qed
+              qed
+            qed
+          qed
+        qed
+      qed
+    next
+      case case_3
+      by contradiction /* from formulas */
+    qed
+  qed
+next
+  case case_2
+  solve( (W1 = 'W1')  ∥ (W1 = 'W2')  ∥ (W1 = 'W3') )
+    case case_1
+    solve( (W2 = 'W1')  ∥ (W2 = 'W2')  ∥ (W2 = 'W3') )
+      case case_1
+      by contradiction /* from formulas */
+    next
+      case case_2
+      solve( !GShare( g, id, s ) ▶₀ #r )
+        case Owner_NewRecord_case_1
+        solve( !APk( A, pk(x) ) ▶₁ #r )
+          case Register_Agent
+          solve( !WPk( 'W1', pk(x) ) ▶₂ #r )
+            case Register_Witness
+            solve( !WPk( 'W2', pk(x) ) ▶₃ #r )
+              case Register_Witness
+              solve( !KU( sign(<'read', $A, ~id, n>, ~sk) ) @ #vk.9 )
+                case Agent_Request
+                solve( !KU( sign(<'cosig', 
+                                  h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                                 ~sk.1)
+                       ) @ #vk.11 )
+                  case Witness_Cosign
+                  solve( !KU( h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)
+                         ) @ #vk.13 )
+                    case c_h
+                    solve( !KU( sign(<'cosig', 
+                                      h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                                     ~sk.2)
+                           ) @ #vk.14 )
+                      case Witness_Cosign
+                      by contradiction /* from formulas */
+                    next
+                      case c_sign
+                      solve( !KU( ~sk.2 ) @ #vk.16 )
+                        case Reveal_Witness
+                        by contradiction /* from formulas */
+                      qed
+                    qed
+                  qed
+                next
+                  case c_sign
+                  solve( !KU( ~sk.1 ) @ #vk.14 )
+                    case Reveal_Witness
+                    solve( !KU( h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)
+                           ) @ #vk.16 )
+                      case c_h
+                      solve( !KU( sign(<'cosig', 
+                                        h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                                       ~sk.2)
+                             ) @ #vk.15 )
+                        case Witness_Cosign
+                        by contradiction /* from formulas */
+                      next
+                        case c_sign
+                        solve( !KU( ~sk.2 ) @ #vk.18 )
+                          case Reveal_Witness
+                          by contradiction /* from formulas */
+                        qed
+                      qed
+                    qed
+                  qed
+                qed
+              next
+                case c_sign
+                solve( !KU( ~sk ) @ #vk.13 )
+                  case Reveal_Agent
+                  solve( !KU( sign(<'cosig', 
+                                    h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                                   ~sk.1)
+                         ) @ #vk.12 )
+                    case Witness_Cosign
+                    solve( !KU( h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)
+                           ) @ #vk.14 )
+                      case c_h
+                      solve( !KU( sign(<'cosig', 
+                                        h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                                       ~sk.2)
+                             ) @ #vk.15 )
+                        case Witness_Cosign
+                        by contradiction /* from formulas */
+                      next
+                        case c_sign
+                        solve( !KU( ~sk.2 ) @ #vk.17 )
+                          case Reveal_Witness
+                          by contradiction /* from formulas */
+                        qed
+                      qed
+                    qed
+                  next
+                    case c_sign
+                    solve( !KU( ~sk.1 ) @ #vk.15 )
+                      case Reveal_Witness
+                      solve( !KU( h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)
+                             ) @ #vk.17 )
+                        case c_h
+                        solve( !KU( sign(<'cosig', 
+                                          h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                                         ~sk.2)
+                               ) @ #vk.16 )
+                          case Witness_Cosign
+                          by contradiction /* from formulas */
+                        next
+                          case c_sign
+                          solve( !KU( ~sk.2 ) @ #vk.19 )
+                            case Reveal_Witness
+                            by contradiction /* from formulas */
+                          qed
+                        qed
+                      qed
+                    qed
+                  qed
+                qed
+              qed
+            qed
+          qed
+        qed
+      next
+        case Owner_NewRecord_case_2
+        solve( !APk( A, pk(x) ) ▶₁ #r )
+          case Register_Agent
+          solve( !WPk( 'W1', pk(x) ) ▶₂ #r )
+            case Register_Witness
+            solve( !WPk( 'W2', pk(x) ) ▶₃ #r )
+              case Register_Witness
+              solve( !KU( sign(<'read', $A, ~id, n>, ~sk) ) @ #vk.9 )
+                case Agent_Request
+                solve( !KU( sign(<'cosig', 
+                                  h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                                 ~sk.1)
+                       ) @ #vk.11 )
+                  case Witness_Cosign
+                  solve( !KU( h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)
+                         ) @ #vk.13 )
+                    case c_h
+                    solve( !KU( sign(<'cosig', 
+                                      h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                                     ~sk.2)
+                           ) @ #vk.14 )
+                      case Witness_Cosign
+                      by contradiction /* from formulas */
+                    next
+                      case c_sign
+                      solve( !KU( ~sk.2 ) @ #vk.16 )
+                        case Reveal_Witness
+                        by contradiction /* from formulas */
+                      qed
+                    qed
+                  qed
+                next
+                  case c_sign
+                  solve( !KU( ~sk.1 ) @ #vk.14 )
+                    case Reveal_Witness
+                    solve( !KU( h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)
+                           ) @ #vk.16 )
+                      case c_h
+                      solve( !KU( sign(<'cosig', 
+                                        h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                                       ~sk.2)
+                             ) @ #vk.15 )
+                        case Witness_Cosign
+                        by contradiction /* from formulas */
+                      next
+                        case c_sign
+                        solve( !KU( ~sk.2 ) @ #vk.18 )
+                          case Reveal_Witness
+                          by contradiction /* from formulas */
+                        qed
+                      qed
+                    qed
+                  qed
+                qed
+              next
+                case c_sign
+                solve( !KU( ~sk ) @ #vk.13 )
+                  case Reveal_Agent
+                  solve( !KU( sign(<'cosig', 
+                                    h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                                   ~sk.1)
+                         ) @ #vk.12 )
+                    case Witness_Cosign
+                    solve( !KU( h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)
+                           ) @ #vk.14 )
+                      case c_h
+                      solve( !KU( sign(<'cosig', 
+                                        h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                                       ~sk.2)
+                             ) @ #vk.15 )
+                        case Witness_Cosign
+                        by contradiction /* from formulas */
+                      next
+                        case c_sign
+                        solve( !KU( ~sk.2 ) @ #vk.17 )
+                          case Reveal_Witness
+                          by contradiction /* from formulas */
+                        qed
+                      qed
+                    qed
+                  next
+                    case c_sign
+                    solve( !KU( ~sk.1 ) @ #vk.15 )
+                      case Reveal_Witness
+                      solve( !KU( h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)
+                             ) @ #vk.17 )
+                        case c_h
+                        solve( !KU( sign(<'cosig', 
+                                          h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                                         ~sk.2)
+                               ) @ #vk.16 )
+                          case Witness_Cosign
+                          by contradiction /* from formulas */
+                        next
+                          case c_sign
+                          solve( !KU( ~sk.2 ) @ #vk.19 )
+                            case Reveal_Witness
+                            by contradiction /* from formulas */
+                          qed
+                        qed
+                      qed
+                    qed
+                  qed
+                qed
+              qed
+            qed
+          qed
+        qed
+      next
+        case Owner_NewRecord_case_3
+        solve( !APk( A, pk(x) ) ▶₁ #r )
+          case Register_Agent
+          solve( !WPk( 'W1', pk(x) ) ▶₂ #r )
+            case Register_Witness
+            solve( !WPk( 'W2', pk(x) ) ▶₃ #r )
+              case Register_Witness
+              solve( !KU( sign(<'read', $A, ~id, n>, ~sk) ) @ #vk.9 )
+                case Agent_Request
+                solve( !KU( sign(<'cosig', 
+                                  h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                                 ~sk.1)
+                       ) @ #vk.11 )
+                  case Witness_Cosign
+                  solve( !KU( h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)
+                         ) @ #vk.13 )
+                    case c_h
+                    solve( !KU( sign(<'cosig', 
+                                      h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                                     ~sk.2)
+                           ) @ #vk.14 )
+                      case Witness_Cosign
+                      by contradiction /* from formulas */
+                    next
+                      case c_sign
+                      solve( !KU( ~sk.2 ) @ #vk.16 )
+                        case Reveal_Witness
+                        by contradiction /* from formulas */
+                      qed
+                    qed
+                  qed
+                next
+                  case c_sign
+                  solve( !KU( ~sk.1 ) @ #vk.14 )
+                    case Reveal_Witness
+                    solve( !KU( h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)
+                           ) @ #vk.16 )
+                      case c_h
+                      solve( !KU( sign(<'cosig', 
+                                        h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                                       ~sk.2)
+                             ) @ #vk.15 )
+                        case Witness_Cosign
+                        by contradiction /* from formulas */
+                      next
+                        case c_sign
+                        solve( !KU( ~sk.2 ) @ #vk.18 )
+                          case Reveal_Witness
+                          by contradiction /* from formulas */
+                        qed
+                      qed
+                    qed
+                  qed
+                qed
+              next
+                case c_sign
+                solve( !KU( ~sk ) @ #vk.13 )
+                  case Reveal_Agent
+                  solve( !KU( sign(<'cosig', 
+                                    h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                                   ~sk.1)
+                         ) @ #vk.12 )
+                    case Witness_Cosign
+                    solve( !KU( h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)
+                           ) @ #vk.14 )
+                      case c_h
+                      solve( !KU( sign(<'cosig', 
+                                        h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                                       ~sk.2)
+                             ) @ #vk.15 )
+                        case Witness_Cosign
+                        by contradiction /* from formulas */
+                      next
+                        case c_sign
+                        solve( !KU( ~sk.2 ) @ #vk.17 )
+                          case Reveal_Witness
+                          by contradiction /* from formulas */
+                        qed
+                      qed
+                    qed
+                  next
+                    case c_sign
+                    solve( !KU( ~sk.1 ) @ #vk.15 )
+                      case Reveal_Witness
+                      solve( !KU( h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)
+                             ) @ #vk.17 )
+                        case c_h
+                        solve( !KU( sign(<'cosig', 
+                                          h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                                         ~sk.2)
+                               ) @ #vk.16 )
+                          case Witness_Cosign
+                          by contradiction /* from formulas */
+                        next
+                          case c_sign
+                          solve( !KU( ~sk.2 ) @ #vk.19 )
+                            case Reveal_Witness
+                            by contradiction /* from formulas */
+                          qed
+                        qed
+                      qed
+                    qed
+                  qed
+                qed
+              qed
+            qed
+          qed
+        qed
+      qed
+    next
+      case case_3
+      solve( !GShare( g, id, s ) ▶₀ #r )
+        case Owner_NewRecord_case_1
+        solve( !APk( A, pk(x) ) ▶₁ #r )
+          case Register_Agent
+          solve( !WPk( 'W1', pk(x) ) ▶₂ #r )
+            case Register_Witness
+            solve( !WPk( 'W3', pk(x) ) ▶₃ #r )
+              case Register_Witness
+              solve( !KU( sign(<'read', $A, ~id, n>, ~sk) ) @ #vk.9 )
+                case Agent_Request
+                solve( !KU( sign(<'cosig', 
+                                  h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                                 ~sk.1)
+                       ) @ #vk.11 )
+                  case Witness_Cosign
+                  solve( !KU( h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)
+                         ) @ #vk.13 )
+                    case c_h
+                    solve( !KU( sign(<'cosig', 
+                                      h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                                     ~sk.2)
+                           ) @ #vk.14 )
+                      case Witness_Cosign
+                      by contradiction /* from formulas */
+                    next
+                      case c_sign
+                      solve( !KU( ~sk.2 ) @ #vk.16 )
+                        case Reveal_Witness
+                        by contradiction /* from formulas */
+                      qed
+                    qed
+                  qed
+                next
+                  case c_sign
+                  solve( !KU( ~sk.1 ) @ #vk.14 )
+                    case Reveal_Witness
+                    solve( !KU( h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)
+                           ) @ #vk.16 )
+                      case c_h
+                      solve( !KU( sign(<'cosig', 
+                                        h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                                       ~sk.2)
+                             ) @ #vk.15 )
+                        case Witness_Cosign
+                        by contradiction /* from formulas */
+                      next
+                        case c_sign
+                        solve( !KU( ~sk.2 ) @ #vk.18 )
+                          case Reveal_Witness
+                          by contradiction /* from formulas */
+                        qed
+                      qed
+                    qed
+                  qed
+                qed
+              next
+                case c_sign
+                solve( !KU( ~sk ) @ #vk.13 )
+                  case Reveal_Agent
+                  solve( !KU( sign(<'cosig', 
+                                    h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                                   ~sk.1)
+                         ) @ #vk.12 )
+                    case Witness_Cosign
+                    solve( !KU( h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)
+                           ) @ #vk.14 )
+                      case c_h
+                      solve( !KU( sign(<'cosig', 
+                                        h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                                       ~sk.2)
+                             ) @ #vk.15 )
+                        case Witness_Cosign
+                        by contradiction /* from formulas */
+                      next
+                        case c_sign
+                        solve( !KU( ~sk.2 ) @ #vk.17 )
+                          case Reveal_Witness
+                          by contradiction /* from formulas */
+                        qed
+                      qed
+                    qed
+                  next
+                    case c_sign
+                    solve( !KU( ~sk.1 ) @ #vk.15 )
+                      case Reveal_Witness
+                      solve( !KU( h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)
+                             ) @ #vk.17 )
+                        case c_h
+                        solve( !KU( sign(<'cosig', 
+                                          h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                                         ~sk.2)
+                               ) @ #vk.16 )
+                          case Witness_Cosign
+                          by contradiction /* from formulas */
+                        next
+                          case c_sign
+                          solve( !KU( ~sk.2 ) @ #vk.19 )
+                            case Reveal_Witness
+                            by contradiction /* from formulas */
+                          qed
+                        qed
+                      qed
+                    qed
+                  qed
+                qed
+              qed
+            qed
+          qed
+        qed
+      next
+        case Owner_NewRecord_case_2
+        solve( !APk( A, pk(x) ) ▶₁ #r )
+          case Register_Agent
+          solve( !WPk( 'W1', pk(x) ) ▶₂ #r )
+            case Register_Witness
+            solve( !WPk( 'W3', pk(x) ) ▶₃ #r )
+              case Register_Witness
+              solve( !KU( sign(<'read', $A, ~id, n>, ~sk) ) @ #vk.9 )
+                case Agent_Request
+                solve( !KU( sign(<'cosig', 
+                                  h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                                 ~sk.1)
+                       ) @ #vk.11 )
+                  case Witness_Cosign
+                  solve( !KU( h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)
+                         ) @ #vk.13 )
+                    case c_h
+                    solve( !KU( sign(<'cosig', 
+                                      h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                                     ~sk.2)
+                           ) @ #vk.14 )
+                      case Witness_Cosign
+                      by contradiction /* from formulas */
+                    next
+                      case c_sign
+                      solve( !KU( ~sk.2 ) @ #vk.16 )
+                        case Reveal_Witness
+                        by contradiction /* from formulas */
+                      qed
+                    qed
+                  qed
+                next
+                  case c_sign
+                  solve( !KU( ~sk.1 ) @ #vk.14 )
+                    case Reveal_Witness
+                    solve( !KU( h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)
+                           ) @ #vk.16 )
+                      case c_h
+                      solve( !KU( sign(<'cosig', 
+                                        h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                                       ~sk.2)
+                             ) @ #vk.15 )
+                        case Witness_Cosign
+                        by contradiction /* from formulas */
+                      next
+                        case c_sign
+                        solve( !KU( ~sk.2 ) @ #vk.18 )
+                          case Reveal_Witness
+                          by contradiction /* from formulas */
+                        qed
+                      qed
+                    qed
+                  qed
+                qed
+              next
+                case c_sign
+                solve( !KU( ~sk ) @ #vk.13 )
+                  case Reveal_Agent
+                  solve( !KU( sign(<'cosig', 
+                                    h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                                   ~sk.1)
+                         ) @ #vk.12 )
+                    case Witness_Cosign
+                    solve( !KU( h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)
+                           ) @ #vk.14 )
+                      case c_h
+                      solve( !KU( sign(<'cosig', 
+                                        h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                                       ~sk.2)
+                             ) @ #vk.15 )
+                        case Witness_Cosign
+                        by contradiction /* from formulas */
+                      next
+                        case c_sign
+                        solve( !KU( ~sk.2 ) @ #vk.17 )
+                          case Reveal_Witness
+                          by contradiction /* from formulas */
+                        qed
+                      qed
+                    qed
+                  next
+                    case c_sign
+                    solve( !KU( ~sk.1 ) @ #vk.15 )
+                      case Reveal_Witness
+                      solve( !KU( h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)
+                             ) @ #vk.17 )
+                        case c_h
+                        solve( !KU( sign(<'cosig', 
+                                          h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                                         ~sk.2)
+                               ) @ #vk.16 )
+                          case Witness_Cosign
+                          by contradiction /* from formulas */
+                        next
+                          case c_sign
+                          solve( !KU( ~sk.2 ) @ #vk.19 )
+                            case Reveal_Witness
+                            by contradiction /* from formulas */
+                          qed
+                        qed
+                      qed
+                    qed
+                  qed
+                qed
+              qed
+            qed
+          qed
+        qed
+      next
+        case Owner_NewRecord_case_3
+        solve( !APk( A, pk(x) ) ▶₁ #r )
+          case Register_Agent
+          solve( !WPk( 'W1', pk(x) ) ▶₂ #r )
+            case Register_Witness
+            solve( !WPk( 'W3', pk(x) ) ▶₃ #r )
+              case Register_Witness
+              solve( !KU( sign(<'read', $A, ~id, n>, ~sk) ) @ #vk.9 )
+                case Agent_Request
+                solve( !KU( sign(<'cosig', 
+                                  h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                                 ~sk.1)
+                       ) @ #vk.11 )
+                  case Witness_Cosign
+                  solve( !KU( h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)
+                         ) @ #vk.13 )
+                    case c_h
+                    solve( !KU( sign(<'cosig', 
+                                      h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                                     ~sk.2)
+                           ) @ #vk.14 )
+                      case Witness_Cosign
+                      by contradiction /* from formulas */
+                    next
+                      case c_sign
+                      solve( !KU( ~sk.2 ) @ #vk.16 )
+                        case Reveal_Witness
+                        by contradiction /* from formulas */
+                      qed
+                    qed
+                  qed
+                next
+                  case c_sign
+                  solve( !KU( ~sk.1 ) @ #vk.14 )
+                    case Reveal_Witness
+                    solve( !KU( h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)
+                           ) @ #vk.16 )
+                      case c_h
+                      solve( !KU( sign(<'cosig', 
+                                        h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                                       ~sk.2)
+                             ) @ #vk.15 )
+                        case Witness_Cosign
+                        by contradiction /* from formulas */
+                      next
+                        case c_sign
+                        solve( !KU( ~sk.2 ) @ #vk.18 )
+                          case Reveal_Witness
+                          by contradiction /* from formulas */
+                        qed
+                      qed
+                    qed
+                  qed
+                qed
+              next
+                case c_sign
+                solve( !KU( ~sk ) @ #vk.13 )
+                  case Reveal_Agent
+                  solve( !KU( sign(<'cosig', 
+                                    h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                                   ~sk.1)
+                         ) @ #vk.12 )
+                    case Witness_Cosign
+                    solve( !KU( h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)
+                           ) @ #vk.14 )
+                      case c_h
+                      solve( !KU( sign(<'cosig', 
+                                        h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                                       ~sk.2)
+                             ) @ #vk.15 )
+                        case Witness_Cosign
+                        by contradiction /* from formulas */
+                      next
+                        case c_sign
+                        solve( !KU( ~sk.2 ) @ #vk.17 )
+                          case Reveal_Witness
+                          by contradiction /* from formulas */
+                        qed
+                      qed
+                    qed
+                  next
+                    case c_sign
+                    solve( !KU( ~sk.1 ) @ #vk.15 )
+                      case Reveal_Witness
+                      solve( !KU( h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)
+                             ) @ #vk.17 )
+                        case c_h
+                        solve( !KU( sign(<'cosig', 
+                                          h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                                         ~sk.2)
+                               ) @ #vk.16 )
+                          case Witness_Cosign
+                          by contradiction /* from formulas */
+                        next
+                          case c_sign
+                          solve( !KU( ~sk.2 ) @ #vk.19 )
+                            case Reveal_Witness
+                            by contradiction /* from formulas */
+                          qed
+                        qed
+                      qed
+                    qed
+                  qed
+                qed
+              qed
+            qed
+          qed
+        qed
+      qed
+    qed
+  next
+    case case_2
+    solve( (W2 = 'W1')  ∥ (W2 = 'W2')  ∥ (W2 = 'W3') )
+      case case_1
+      solve( !GShare( g, id, s ) ▶₀ #r )
+        case Owner_NewRecord_case_1
+        solve( !APk( A, pk(x) ) ▶₁ #r )
+          case Register_Agent
+          solve( !WPk( 'W2', pk(x) ) ▶₂ #r )
+            case Register_Witness
+            solve( !WPk( 'W1', pk(x) ) ▶₃ #r )
+              case Register_Witness
+              solve( !KU( sign(<'read', $A, ~id, n>, ~sk) ) @ #vk.9 )
+                case Agent_Request
+                solve( !KU( sign(<'cosig', 
+                                  h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                                 ~sk.1)
+                       ) @ #vk.11 )
+                  case Witness_Cosign
+                  solve( !KU( h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)
+                         ) @ #vk.13 )
+                    case c_h
+                    solve( !KU( sign(<'cosig', 
+                                      h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                                     ~sk.2)
+                           ) @ #vk.14 )
+                      case Witness_Cosign
+                      by contradiction /* from formulas */
+                    next
+                      case c_sign
+                      solve( !KU( ~sk.2 ) @ #vk.16 )
+                        case Reveal_Witness
+                        by contradiction /* from formulas */
+                      qed
+                    qed
+                  qed
+                next
+                  case c_sign
+                  solve( !KU( ~sk.1 ) @ #vk.14 )
+                    case Reveal_Witness
+                    solve( !KU( h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)
+                           ) @ #vk.16 )
+                      case c_h
+                      solve( !KU( sign(<'cosig', 
+                                        h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                                       ~sk.2)
+                             ) @ #vk.15 )
+                        case Witness_Cosign
+                        by contradiction /* from formulas */
+                      next
+                        case c_sign
+                        solve( !KU( ~sk.2 ) @ #vk.18 )
+                          case Reveal_Witness
+                          by contradiction /* from formulas */
+                        qed
+                      qed
+                    qed
+                  qed
+                qed
+              next
+                case c_sign
+                solve( !KU( ~sk ) @ #vk.13 )
+                  case Reveal_Agent
+                  solve( !KU( sign(<'cosig', 
+                                    h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                                   ~sk.1)
+                         ) @ #vk.12 )
+                    case Witness_Cosign
+                    solve( !KU( h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)
+                           ) @ #vk.14 )
+                      case c_h
+                      solve( !KU( sign(<'cosig', 
+                                        h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                                       ~sk.2)
+                             ) @ #vk.15 )
+                        case Witness_Cosign
+                        by contradiction /* from formulas */
+                      next
+                        case c_sign
+                        solve( !KU( ~sk.2 ) @ #vk.17 )
+                          case Reveal_Witness
+                          by contradiction /* from formulas */
+                        qed
+                      qed
+                    qed
+                  next
+                    case c_sign
+                    solve( !KU( ~sk.1 ) @ #vk.15 )
+                      case Reveal_Witness
+                      solve( !KU( h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)
+                             ) @ #vk.17 )
+                        case c_h
+                        solve( !KU( sign(<'cosig', 
+                                          h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                                         ~sk.2)
+                               ) @ #vk.16 )
+                          case Witness_Cosign
+                          by contradiction /* from formulas */
+                        next
+                          case c_sign
+                          solve( !KU( ~sk.2 ) @ #vk.19 )
+                            case Reveal_Witness
+                            by contradiction /* from formulas */
+                          qed
+                        qed
+                      qed
+                    qed
+                  qed
+                qed
+              qed
+            qed
+          qed
+        qed
+      next
+        case Owner_NewRecord_case_2
+        solve( !APk( A, pk(x) ) ▶₁ #r )
+          case Register_Agent
+          solve( !WPk( 'W2', pk(x) ) ▶₂ #r )
+            case Register_Witness
+            solve( !WPk( 'W1', pk(x) ) ▶₃ #r )
+              case Register_Witness
+              solve( !KU( sign(<'read', $A, ~id, n>, ~sk) ) @ #vk.9 )
+                case Agent_Request
+                solve( !KU( sign(<'cosig', 
+                                  h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                                 ~sk.1)
+                       ) @ #vk.11 )
+                  case Witness_Cosign
+                  solve( !KU( h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)
+                         ) @ #vk.13 )
+                    case c_h
+                    solve( !KU( sign(<'cosig', 
+                                      h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                                     ~sk.2)
+                           ) @ #vk.14 )
+                      case Witness_Cosign
+                      by contradiction /* from formulas */
+                    next
+                      case c_sign
+                      solve( !KU( ~sk.2 ) @ #vk.16 )
+                        case Reveal_Witness
+                        by contradiction /* from formulas */
+                      qed
+                    qed
+                  qed
+                next
+                  case c_sign
+                  solve( !KU( ~sk.1 ) @ #vk.14 )
+                    case Reveal_Witness
+                    solve( !KU( h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)
+                           ) @ #vk.16 )
+                      case c_h
+                      solve( !KU( sign(<'cosig', 
+                                        h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                                       ~sk.2)
+                             ) @ #vk.15 )
+                        case Witness_Cosign
+                        by contradiction /* from formulas */
+                      next
+                        case c_sign
+                        solve( !KU( ~sk.2 ) @ #vk.18 )
+                          case Reveal_Witness
+                          by contradiction /* from formulas */
+                        qed
+                      qed
+                    qed
+                  qed
+                qed
+              next
+                case c_sign
+                solve( !KU( ~sk ) @ #vk.13 )
+                  case Reveal_Agent
+                  solve( !KU( sign(<'cosig', 
+                                    h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                                   ~sk.1)
+                         ) @ #vk.12 )
+                    case Witness_Cosign
+                    solve( !KU( h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)
+                           ) @ #vk.14 )
+                      case c_h
+                      solve( !KU( sign(<'cosig', 
+                                        h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                                       ~sk.2)
+                             ) @ #vk.15 )
+                        case Witness_Cosign
+                        by contradiction /* from formulas */
+                      next
+                        case c_sign
+                        solve( !KU( ~sk.2 ) @ #vk.17 )
+                          case Reveal_Witness
+                          by contradiction /* from formulas */
+                        qed
+                      qed
+                    qed
+                  next
+                    case c_sign
+                    solve( !KU( ~sk.1 ) @ #vk.15 )
+                      case Reveal_Witness
+                      solve( !KU( h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)
+                             ) @ #vk.17 )
+                        case c_h
+                        solve( !KU( sign(<'cosig', 
+                                          h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                                         ~sk.2)
+                               ) @ #vk.16 )
+                          case Witness_Cosign
+                          by contradiction /* from formulas */
+                        next
+                          case c_sign
+                          solve( !KU( ~sk.2 ) @ #vk.19 )
+                            case Reveal_Witness
+                            by contradiction /* from formulas */
+                          qed
+                        qed
+                      qed
+                    qed
+                  qed
+                qed
+              qed
+            qed
+          qed
+        qed
+      next
+        case Owner_NewRecord_case_3
+        solve( !APk( A, pk(x) ) ▶₁ #r )
+          case Register_Agent
+          solve( !WPk( 'W2', pk(x) ) ▶₂ #r )
+            case Register_Witness
+            solve( !WPk( 'W1', pk(x) ) ▶₃ #r )
+              case Register_Witness
+              solve( !KU( sign(<'read', $A, ~id, n>, ~sk) ) @ #vk.9 )
+                case Agent_Request
+                solve( !KU( sign(<'cosig', 
+                                  h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                                 ~sk.1)
+                       ) @ #vk.11 )
+                  case Witness_Cosign
+                  solve( !KU( h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)
+                         ) @ #vk.13 )
+                    case c_h
+                    solve( !KU( sign(<'cosig', 
+                                      h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                                     ~sk.2)
+                           ) @ #vk.14 )
+                      case Witness_Cosign
+                      by contradiction /* from formulas */
+                    next
+                      case c_sign
+                      solve( !KU( ~sk.2 ) @ #vk.16 )
+                        case Reveal_Witness
+                        by contradiction /* from formulas */
+                      qed
+                    qed
+                  qed
+                next
+                  case c_sign
+                  solve( !KU( ~sk.1 ) @ #vk.14 )
+                    case Reveal_Witness
+                    solve( !KU( h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)
+                           ) @ #vk.16 )
+                      case c_h
+                      solve( !KU( sign(<'cosig', 
+                                        h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                                       ~sk.2)
+                             ) @ #vk.15 )
+                        case Witness_Cosign
+                        by contradiction /* from formulas */
+                      next
+                        case c_sign
+                        solve( !KU( ~sk.2 ) @ #vk.18 )
+                          case Reveal_Witness
+                          by contradiction /* from formulas */
+                        qed
+                      qed
+                    qed
+                  qed
+                qed
+              next
+                case c_sign
+                solve( !KU( ~sk ) @ #vk.13 )
+                  case Reveal_Agent
+                  solve( !KU( sign(<'cosig', 
+                                    h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                                   ~sk.1)
+                         ) @ #vk.12 )
+                    case Witness_Cosign
+                    solve( !KU( h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)
+                           ) @ #vk.14 )
+                      case c_h
+                      solve( !KU( sign(<'cosig', 
+                                        h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                                       ~sk.2)
+                             ) @ #vk.15 )
+                        case Witness_Cosign
+                        by contradiction /* from formulas */
+                      next
+                        case c_sign
+                        solve( !KU( ~sk.2 ) @ #vk.17 )
+                          case Reveal_Witness
+                          by contradiction /* from formulas */
+                        qed
+                      qed
+                    qed
+                  next
+                    case c_sign
+                    solve( !KU( ~sk.1 ) @ #vk.15 )
+                      case Reveal_Witness
+                      solve( !KU( h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)
+                             ) @ #vk.17 )
+                        case c_h
+                        solve( !KU( sign(<'cosig', 
+                                          h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                                         ~sk.2)
+                               ) @ #vk.16 )
+                          case Witness_Cosign
+                          by contradiction /* from formulas */
+                        next
+                          case c_sign
+                          solve( !KU( ~sk.2 ) @ #vk.19 )
+                            case Reveal_Witness
+                            by contradiction /* from formulas */
+                          qed
+                        qed
+                      qed
+                    qed
+                  qed
+                qed
+              qed
+            qed
+          qed
+        qed
+      qed
+    next
+      case case_2
+      by contradiction /* from formulas */
+    next
+      case case_3
+      solve( !GShare( g, id, s ) ▶₀ #r )
+        case Owner_NewRecord_case_1
+        solve( !APk( A, pk(x) ) ▶₁ #r )
+          case Register_Agent
+          solve( !WPk( 'W2', pk(x) ) ▶₂ #r )
+            case Register_Witness
+            solve( !WPk( 'W3', pk(x) ) ▶₃ #r )
+              case Register_Witness
+              solve( !KU( sign(<'read', $A, ~id, n>, ~sk) ) @ #vk.9 )
+                case Agent_Request
+                solve( !KU( sign(<'cosig', 
+                                  h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                                 ~sk.1)
+                       ) @ #vk.11 )
+                  case Witness_Cosign
+                  solve( !KU( h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)
+                         ) @ #vk.13 )
+                    case c_h
+                    solve( !KU( sign(<'cosig', 
+                                      h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                                     ~sk.2)
+                           ) @ #vk.14 )
+                      case Witness_Cosign
+                      by contradiction /* from formulas */
+                    next
+                      case c_sign
+                      solve( !KU( ~sk.2 ) @ #vk.16 )
+                        case Reveal_Witness
+                        by contradiction /* from formulas */
+                      qed
+                    qed
+                  qed
+                next
+                  case c_sign
+                  solve( !KU( ~sk.1 ) @ #vk.14 )
+                    case Reveal_Witness
+                    solve( !KU( h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)
+                           ) @ #vk.16 )
+                      case c_h
+                      solve( !KU( sign(<'cosig', 
+                                        h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                                       ~sk.2)
+                             ) @ #vk.15 )
+                        case Witness_Cosign
+                        by contradiction /* from formulas */
+                      next
+                        case c_sign
+                        solve( !KU( ~sk.2 ) @ #vk.18 )
+                          case Reveal_Witness
+                          by contradiction /* from formulas */
+                        qed
+                      qed
+                    qed
+                  qed
+                qed
+              next
+                case c_sign
+                solve( !KU( ~sk ) @ #vk.13 )
+                  case Reveal_Agent
+                  solve( !KU( sign(<'cosig', 
+                                    h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                                   ~sk.1)
+                         ) @ #vk.12 )
+                    case Witness_Cosign
+                    solve( !KU( h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)
+                           ) @ #vk.14 )
+                      case c_h
+                      solve( !KU( sign(<'cosig', 
+                                        h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                                       ~sk.2)
+                             ) @ #vk.15 )
+                        case Witness_Cosign
+                        by contradiction /* from formulas */
+                      next
+                        case c_sign
+                        solve( !KU( ~sk.2 ) @ #vk.17 )
+                          case Reveal_Witness
+                          by contradiction /* from formulas */
+                        qed
+                      qed
+                    qed
+                  next
+                    case c_sign
+                    solve( !KU( ~sk.1 ) @ #vk.15 )
+                      case Reveal_Witness
+                      solve( !KU( h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)
+                             ) @ #vk.17 )
+                        case c_h
+                        solve( !KU( sign(<'cosig', 
+                                          h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                                         ~sk.2)
+                               ) @ #vk.16 )
+                          case Witness_Cosign
+                          by contradiction /* from formulas */
+                        next
+                          case c_sign
+                          solve( !KU( ~sk.2 ) @ #vk.19 )
+                            case Reveal_Witness
+                            by contradiction /* from formulas */
+                          qed
+                        qed
+                      qed
+                    qed
+                  qed
+                qed
+              qed
+            qed
+          qed
+        qed
+      next
+        case Owner_NewRecord_case_2
+        solve( !APk( A, pk(x) ) ▶₁ #r )
+          case Register_Agent
+          solve( !WPk( 'W2', pk(x) ) ▶₂ #r )
+            case Register_Witness
+            solve( !WPk( 'W3', pk(x) ) ▶₃ #r )
+              case Register_Witness
+              solve( !KU( sign(<'read', $A, ~id, n>, ~sk) ) @ #vk.9 )
+                case Agent_Request
+                solve( !KU( sign(<'cosig', 
+                                  h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                                 ~sk.1)
+                       ) @ #vk.11 )
+                  case Witness_Cosign
+                  solve( !KU( h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)
+                         ) @ #vk.13 )
+                    case c_h
+                    solve( !KU( sign(<'cosig', 
+                                      h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                                     ~sk.2)
+                           ) @ #vk.14 )
+                      case Witness_Cosign
+                      by contradiction /* from formulas */
+                    next
+                      case c_sign
+                      solve( !KU( ~sk.2 ) @ #vk.16 )
+                        case Reveal_Witness
+                        by contradiction /* from formulas */
+                      qed
+                    qed
+                  qed
+                next
+                  case c_sign
+                  solve( !KU( ~sk.1 ) @ #vk.14 )
+                    case Reveal_Witness
+                    solve( !KU( h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)
+                           ) @ #vk.16 )
+                      case c_h
+                      solve( !KU( sign(<'cosig', 
+                                        h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                                       ~sk.2)
+                             ) @ #vk.15 )
+                        case Witness_Cosign
+                        by contradiction /* from formulas */
+                      next
+                        case c_sign
+                        solve( !KU( ~sk.2 ) @ #vk.18 )
+                          case Reveal_Witness
+                          by contradiction /* from formulas */
+                        qed
+                      qed
+                    qed
+                  qed
+                qed
+              next
+                case c_sign
+                solve( !KU( ~sk ) @ #vk.13 )
+                  case Reveal_Agent
+                  solve( !KU( sign(<'cosig', 
+                                    h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                                   ~sk.1)
+                         ) @ #vk.12 )
+                    case Witness_Cosign
+                    solve( !KU( h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)
+                           ) @ #vk.14 )
+                      case c_h
+                      solve( !KU( sign(<'cosig', 
+                                        h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                                       ~sk.2)
+                             ) @ #vk.15 )
+                        case Witness_Cosign
+                        by contradiction /* from formulas */
+                      next
+                        case c_sign
+                        solve( !KU( ~sk.2 ) @ #vk.17 )
+                          case Reveal_Witness
+                          by contradiction /* from formulas */
+                        qed
+                      qed
+                    qed
+                  next
+                    case c_sign
+                    solve( !KU( ~sk.1 ) @ #vk.15 )
+                      case Reveal_Witness
+                      solve( !KU( h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)
+                             ) @ #vk.17 )
+                        case c_h
+                        solve( !KU( sign(<'cosig', 
+                                          h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                                         ~sk.2)
+                               ) @ #vk.16 )
+                          case Witness_Cosign
+                          by contradiction /* from formulas */
+                        next
+                          case c_sign
+                          solve( !KU( ~sk.2 ) @ #vk.19 )
+                            case Reveal_Witness
+                            by contradiction /* from formulas */
+                          qed
+                        qed
+                      qed
+                    qed
+                  qed
+                qed
+              qed
+            qed
+          qed
+        qed
+      next
+        case Owner_NewRecord_case_3
+        solve( !APk( A, pk(x) ) ▶₁ #r )
+          case Register_Agent
+          solve( !WPk( 'W2', pk(x) ) ▶₂ #r )
+            case Register_Witness
+            solve( !WPk( 'W3', pk(x) ) ▶₃ #r )
+              case Register_Witness
+              solve( !KU( sign(<'read', $A, ~id, n>, ~sk) ) @ #vk.9 )
+                case Agent_Request
+                solve( !KU( sign(<'cosig', 
+                                  h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                                 ~sk.1)
+                       ) @ #vk.11 )
+                  case Witness_Cosign
+                  solve( !KU( h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)
+                         ) @ #vk.13 )
+                    case c_h
+                    solve( !KU( sign(<'cosig', 
+                                      h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                                     ~sk.2)
+                           ) @ #vk.14 )
+                      case Witness_Cosign
+                      by contradiction /* from formulas */
+                    next
+                      case c_sign
+                      solve( !KU( ~sk.2 ) @ #vk.16 )
+                        case Reveal_Witness
+                        by contradiction /* from formulas */
+                      qed
+                    qed
+                  qed
+                next
+                  case c_sign
+                  solve( !KU( ~sk.1 ) @ #vk.14 )
+                    case Reveal_Witness
+                    solve( !KU( h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)
+                           ) @ #vk.16 )
+                      case c_h
+                      solve( !KU( sign(<'cosig', 
+                                        h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                                       ~sk.2)
+                             ) @ #vk.15 )
+                        case Witness_Cosign
+                        by contradiction /* from formulas */
+                      next
+                        case c_sign
+                        solve( !KU( ~sk.2 ) @ #vk.18 )
+                          case Reveal_Witness
+                          by contradiction /* from formulas */
+                        qed
+                      qed
+                    qed
+                  qed
+                qed
+              next
+                case c_sign
+                solve( !KU( ~sk ) @ #vk.13 )
+                  case Reveal_Agent
+                  solve( !KU( sign(<'cosig', 
+                                    h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                                   ~sk.1)
+                         ) @ #vk.12 )
+                    case Witness_Cosign
+                    solve( !KU( h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)
+                           ) @ #vk.14 )
+                      case c_h
+                      solve( !KU( sign(<'cosig', 
+                                        h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                                       ~sk.2)
+                             ) @ #vk.15 )
+                        case Witness_Cosign
+                        by contradiction /* from formulas */
+                      next
+                        case c_sign
+                        solve( !KU( ~sk.2 ) @ #vk.17 )
+                          case Reveal_Witness
+                          by contradiction /* from formulas */
+                        qed
+                      qed
+                    qed
+                  next
+                    case c_sign
+                    solve( !KU( ~sk.1 ) @ #vk.15 )
+                      case Reveal_Witness
+                      solve( !KU( h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)
+                             ) @ #vk.17 )
+                        case c_h
+                        solve( !KU( sign(<'cosig', 
+                                          h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                                         ~sk.2)
+                               ) @ #vk.16 )
+                          case Witness_Cosign
+                          by contradiction /* from formulas */
+                        next
+                          case c_sign
+                          solve( !KU( ~sk.2 ) @ #vk.19 )
+                            case Reveal_Witness
+                            by contradiction /* from formulas */
+                          qed
+                        qed
+                      qed
+                    qed
+                  qed
+                qed
+              qed
+            qed
+          qed
+        qed
+      qed
+    qed
+  next
+    case case_3
+    solve( (W2 = 'W1')  ∥ (W2 = 'W2')  ∥ (W2 = 'W3') )
+      case case_1
+      solve( !GShare( g, id, s ) ▶₀ #r )
+        case Owner_NewRecord_case_1
+        solve( !APk( A, pk(x) ) ▶₁ #r )
+          case Register_Agent
+          solve( !WPk( 'W3', pk(x) ) ▶₂ #r )
+            case Register_Witness
+            solve( !WPk( 'W1', pk(x) ) ▶₃ #r )
+              case Register_Witness
+              solve( !KU( sign(<'read', $A, ~id, n>, ~sk) ) @ #vk.9 )
+                case Agent_Request
+                solve( !KU( sign(<'cosig', 
+                                  h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                                 ~sk.1)
+                       ) @ #vk.11 )
+                  case Witness_Cosign
+                  solve( !KU( h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)
+                         ) @ #vk.13 )
+                    case c_h
+                    solve( !KU( sign(<'cosig', 
+                                      h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                                     ~sk.2)
+                           ) @ #vk.14 )
+                      case Witness_Cosign
+                      by contradiction /* from formulas */
+                    next
+                      case c_sign
+                      solve( !KU( ~sk.2 ) @ #vk.16 )
+                        case Reveal_Witness
+                        by contradiction /* from formulas */
+                      qed
+                    qed
+                  qed
+                next
+                  case c_sign
+                  solve( !KU( ~sk.1 ) @ #vk.14 )
+                    case Reveal_Witness
+                    solve( !KU( h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)
+                           ) @ #vk.16 )
+                      case c_h
+                      solve( !KU( sign(<'cosig', 
+                                        h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                                       ~sk.2)
+                             ) @ #vk.15 )
+                        case Witness_Cosign
+                        by contradiction /* from formulas */
+                      next
+                        case c_sign
+                        solve( !KU( ~sk.2 ) @ #vk.18 )
+                          case Reveal_Witness
+                          by contradiction /* from formulas */
+                        qed
+                      qed
+                    qed
+                  qed
+                qed
+              next
+                case c_sign
+                solve( !KU( ~sk ) @ #vk.13 )
+                  case Reveal_Agent
+                  solve( !KU( sign(<'cosig', 
+                                    h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                                   ~sk.1)
+                         ) @ #vk.12 )
+                    case Witness_Cosign
+                    solve( !KU( h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)
+                           ) @ #vk.14 )
+                      case c_h
+                      solve( !KU( sign(<'cosig', 
+                                        h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                                       ~sk.2)
+                             ) @ #vk.15 )
+                        case Witness_Cosign
+                        by contradiction /* from formulas */
+                      next
+                        case c_sign
+                        solve( !KU( ~sk.2 ) @ #vk.17 )
+                          case Reveal_Witness
+                          by contradiction /* from formulas */
+                        qed
+                      qed
+                    qed
+                  next
+                    case c_sign
+                    solve( !KU( ~sk.1 ) @ #vk.15 )
+                      case Reveal_Witness
+                      solve( !KU( h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)
+                             ) @ #vk.17 )
+                        case c_h
+                        solve( !KU( sign(<'cosig', 
+                                          h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                                         ~sk.2)
+                               ) @ #vk.16 )
+                          case Witness_Cosign
+                          by contradiction /* from formulas */
+                        next
+                          case c_sign
+                          solve( !KU( ~sk.2 ) @ #vk.19 )
+                            case Reveal_Witness
+                            by contradiction /* from formulas */
+                          qed
+                        qed
+                      qed
+                    qed
+                  qed
+                qed
+              qed
+            qed
+          qed
+        qed
+      next
+        case Owner_NewRecord_case_2
+        solve( !APk( A, pk(x) ) ▶₁ #r )
+          case Register_Agent
+          solve( !WPk( 'W3', pk(x) ) ▶₂ #r )
+            case Register_Witness
+            solve( !WPk( 'W1', pk(x) ) ▶₃ #r )
+              case Register_Witness
+              solve( !KU( sign(<'read', $A, ~id, n>, ~sk) ) @ #vk.9 )
+                case Agent_Request
+                solve( !KU( sign(<'cosig', 
+                                  h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                                 ~sk.1)
+                       ) @ #vk.11 )
+                  case Witness_Cosign
+                  solve( !KU( h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)
+                         ) @ #vk.13 )
+                    case c_h
+                    solve( !KU( sign(<'cosig', 
+                                      h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                                     ~sk.2)
+                           ) @ #vk.14 )
+                      case Witness_Cosign
+                      by contradiction /* from formulas */
+                    next
+                      case c_sign
+                      solve( !KU( ~sk.2 ) @ #vk.16 )
+                        case Reveal_Witness
+                        by contradiction /* from formulas */
+                      qed
+                    qed
+                  qed
+                next
+                  case c_sign
+                  solve( !KU( ~sk.1 ) @ #vk.14 )
+                    case Reveal_Witness
+                    solve( !KU( h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)
+                           ) @ #vk.16 )
+                      case c_h
+                      solve( !KU( sign(<'cosig', 
+                                        h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                                       ~sk.2)
+                             ) @ #vk.15 )
+                        case Witness_Cosign
+                        by contradiction /* from formulas */
+                      next
+                        case c_sign
+                        solve( !KU( ~sk.2 ) @ #vk.18 )
+                          case Reveal_Witness
+                          by contradiction /* from formulas */
+                        qed
+                      qed
+                    qed
+                  qed
+                qed
+              next
+                case c_sign
+                solve( !KU( ~sk ) @ #vk.13 )
+                  case Reveal_Agent
+                  solve( !KU( sign(<'cosig', 
+                                    h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                                   ~sk.1)
+                         ) @ #vk.12 )
+                    case Witness_Cosign
+                    solve( !KU( h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)
+                           ) @ #vk.14 )
+                      case c_h
+                      solve( !KU( sign(<'cosig', 
+                                        h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                                       ~sk.2)
+                             ) @ #vk.15 )
+                        case Witness_Cosign
+                        by contradiction /* from formulas */
+                      next
+                        case c_sign
+                        solve( !KU( ~sk.2 ) @ #vk.17 )
+                          case Reveal_Witness
+                          by contradiction /* from formulas */
+                        qed
+                      qed
+                    qed
+                  next
+                    case c_sign
+                    solve( !KU( ~sk.1 ) @ #vk.15 )
+                      case Reveal_Witness
+                      solve( !KU( h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)
+                             ) @ #vk.17 )
+                        case c_h
+                        solve( !KU( sign(<'cosig', 
+                                          h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                                         ~sk.2)
+                               ) @ #vk.16 )
+                          case Witness_Cosign
+                          by contradiction /* from formulas */
+                        next
+                          case c_sign
+                          solve( !KU( ~sk.2 ) @ #vk.19 )
+                            case Reveal_Witness
+                            by contradiction /* from formulas */
+                          qed
+                        qed
+                      qed
+                    qed
+                  qed
+                qed
+              qed
+            qed
+          qed
+        qed
+      next
+        case Owner_NewRecord_case_3
+        solve( !APk( A, pk(x) ) ▶₁ #r )
+          case Register_Agent
+          solve( !WPk( 'W3', pk(x) ) ▶₂ #r )
+            case Register_Witness
+            solve( !WPk( 'W1', pk(x) ) ▶₃ #r )
+              case Register_Witness
+              solve( !KU( sign(<'read', $A, ~id, n>, ~sk) ) @ #vk.9 )
+                case Agent_Request
+                solve( !KU( sign(<'cosig', 
+                                  h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                                 ~sk.1)
+                       ) @ #vk.11 )
+                  case Witness_Cosign
+                  solve( !KU( h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)
+                         ) @ #vk.13 )
+                    case c_h
+                    solve( !KU( sign(<'cosig', 
+                                      h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                                     ~sk.2)
+                           ) @ #vk.14 )
+                      case Witness_Cosign
+                      by contradiction /* from formulas */
+                    next
+                      case c_sign
+                      solve( !KU( ~sk.2 ) @ #vk.16 )
+                        case Reveal_Witness
+                        by contradiction /* from formulas */
+                      qed
+                    qed
+                  qed
+                next
+                  case c_sign
+                  solve( !KU( ~sk.1 ) @ #vk.14 )
+                    case Reveal_Witness
+                    solve( !KU( h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)
+                           ) @ #vk.16 )
+                      case c_h
+                      solve( !KU( sign(<'cosig', 
+                                        h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                                       ~sk.2)
+                             ) @ #vk.15 )
+                        case Witness_Cosign
+                        by contradiction /* from formulas */
+                      next
+                        case c_sign
+                        solve( !KU( ~sk.2 ) @ #vk.18 )
+                          case Reveal_Witness
+                          by contradiction /* from formulas */
+                        qed
+                      qed
+                    qed
+                  qed
+                qed
+              next
+                case c_sign
+                solve( !KU( ~sk ) @ #vk.13 )
+                  case Reveal_Agent
+                  solve( !KU( sign(<'cosig', 
+                                    h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                                   ~sk.1)
+                         ) @ #vk.12 )
+                    case Witness_Cosign
+                    solve( !KU( h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)
+                           ) @ #vk.14 )
+                      case c_h
+                      solve( !KU( sign(<'cosig', 
+                                        h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                                       ~sk.2)
+                             ) @ #vk.15 )
+                        case Witness_Cosign
+                        by contradiction /* from formulas */
+                      next
+                        case c_sign
+                        solve( !KU( ~sk.2 ) @ #vk.17 )
+                          case Reveal_Witness
+                          by contradiction /* from formulas */
+                        qed
+                      qed
+                    qed
+                  next
+                    case c_sign
+                    solve( !KU( ~sk.1 ) @ #vk.15 )
+                      case Reveal_Witness
+                      solve( !KU( h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)
+                             ) @ #vk.17 )
+                        case c_h
+                        solve( !KU( sign(<'cosig', 
+                                          h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                                         ~sk.2)
+                               ) @ #vk.16 )
+                          case Witness_Cosign
+                          by contradiction /* from formulas */
+                        next
+                          case c_sign
+                          solve( !KU( ~sk.2 ) @ #vk.19 )
+                            case Reveal_Witness
+                            by contradiction /* from formulas */
+                          qed
+                        qed
+                      qed
+                    qed
+                  qed
+                qed
+              qed
+            qed
+          qed
+        qed
+      qed
+    next
+      case case_2
+      solve( !GShare( g, id, s ) ▶₀ #r )
+        case Owner_NewRecord_case_1
+        solve( !APk( A, pk(x) ) ▶₁ #r )
+          case Register_Agent
+          solve( !WPk( 'W3', pk(x) ) ▶₂ #r )
+            case Register_Witness
+            solve( !WPk( 'W2', pk(x) ) ▶₃ #r )
+              case Register_Witness
+              solve( !KU( sign(<'read', $A, ~id, n>, ~sk) ) @ #vk.9 )
+                case Agent_Request
+                solve( !KU( sign(<'cosig', 
+                                  h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                                 ~sk.1)
+                       ) @ #vk.11 )
+                  case Witness_Cosign
+                  solve( !KU( h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)
+                         ) @ #vk.13 )
+                    case c_h
+                    solve( !KU( sign(<'cosig', 
+                                      h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                                     ~sk.2)
+                           ) @ #vk.14 )
+                      case Witness_Cosign
+                      by contradiction /* from formulas */
+                    next
+                      case c_sign
+                      solve( !KU( ~sk.2 ) @ #vk.16 )
+                        case Reveal_Witness
+                        by contradiction /* from formulas */
+                      qed
+                    qed
+                  qed
+                next
+                  case c_sign
+                  solve( !KU( ~sk.1 ) @ #vk.14 )
+                    case Reveal_Witness
+                    solve( !KU( h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)
+                           ) @ #vk.16 )
+                      case c_h
+                      solve( !KU( sign(<'cosig', 
+                                        h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                                       ~sk.2)
+                             ) @ #vk.15 )
+                        case Witness_Cosign
+                        by contradiction /* from formulas */
+                      next
+                        case c_sign
+                        solve( !KU( ~sk.2 ) @ #vk.18 )
+                          case Reveal_Witness
+                          by contradiction /* from formulas */
+                        qed
+                      qed
+                    qed
+                  qed
+                qed
+              next
+                case c_sign
+                solve( !KU( ~sk ) @ #vk.13 )
+                  case Reveal_Agent
+                  solve( !KU( sign(<'cosig', 
+                                    h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                                   ~sk.1)
+                         ) @ #vk.12 )
+                    case Witness_Cosign
+                    solve( !KU( h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)
+                           ) @ #vk.14 )
+                      case c_h
+                      solve( !KU( sign(<'cosig', 
+                                        h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                                       ~sk.2)
+                             ) @ #vk.15 )
+                        case Witness_Cosign
+                        by contradiction /* from formulas */
+                      next
+                        case c_sign
+                        solve( !KU( ~sk.2 ) @ #vk.17 )
+                          case Reveal_Witness
+                          by contradiction /* from formulas */
+                        qed
+                      qed
+                    qed
+                  next
+                    case c_sign
+                    solve( !KU( ~sk.1 ) @ #vk.15 )
+                      case Reveal_Witness
+                      solve( !KU( h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)
+                             ) @ #vk.17 )
+                        case c_h
+                        solve( !KU( sign(<'cosig', 
+                                          h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                                         ~sk.2)
+                               ) @ #vk.16 )
+                          case Witness_Cosign
+                          by contradiction /* from formulas */
+                        next
+                          case c_sign
+                          solve( !KU( ~sk.2 ) @ #vk.19 )
+                            case Reveal_Witness
+                            by contradiction /* from formulas */
+                          qed
+                        qed
+                      qed
+                    qed
+                  qed
+                qed
+              qed
+            qed
+          qed
+        qed
+      next
+        case Owner_NewRecord_case_2
+        solve( !APk( A, pk(x) ) ▶₁ #r )
+          case Register_Agent
+          solve( !WPk( 'W3', pk(x) ) ▶₂ #r )
+            case Register_Witness
+            solve( !WPk( 'W2', pk(x) ) ▶₃ #r )
+              case Register_Witness
+              solve( !KU( sign(<'read', $A, ~id, n>, ~sk) ) @ #vk.9 )
+                case Agent_Request
+                solve( !KU( sign(<'cosig', 
+                                  h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                                 ~sk.1)
+                       ) @ #vk.11 )
+                  case Witness_Cosign
+                  solve( !KU( h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)
+                         ) @ #vk.13 )
+                    case c_h
+                    solve( !KU( sign(<'cosig', 
+                                      h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                                     ~sk.2)
+                           ) @ #vk.14 )
+                      case Witness_Cosign
+                      by contradiction /* from formulas */
+                    next
+                      case c_sign
+                      solve( !KU( ~sk.2 ) @ #vk.16 )
+                        case Reveal_Witness
+                        by contradiction /* from formulas */
+                      qed
+                    qed
+                  qed
+                next
+                  case c_sign
+                  solve( !KU( ~sk.1 ) @ #vk.14 )
+                    case Reveal_Witness
+                    solve( !KU( h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)
+                           ) @ #vk.16 )
+                      case c_h
+                      solve( !KU( sign(<'cosig', 
+                                        h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                                       ~sk.2)
+                             ) @ #vk.15 )
+                        case Witness_Cosign
+                        by contradiction /* from formulas */
+                      next
+                        case c_sign
+                        solve( !KU( ~sk.2 ) @ #vk.18 )
+                          case Reveal_Witness
+                          by contradiction /* from formulas */
+                        qed
+                      qed
+                    qed
+                  qed
+                qed
+              next
+                case c_sign
+                solve( !KU( ~sk ) @ #vk.13 )
+                  case Reveal_Agent
+                  solve( !KU( sign(<'cosig', 
+                                    h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                                   ~sk.1)
+                         ) @ #vk.12 )
+                    case Witness_Cosign
+                    solve( !KU( h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)
+                           ) @ #vk.14 )
+                      case c_h
+                      solve( !KU( sign(<'cosig', 
+                                        h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                                       ~sk.2)
+                             ) @ #vk.15 )
+                        case Witness_Cosign
+                        by contradiction /* from formulas */
+                      next
+                        case c_sign
+                        solve( !KU( ~sk.2 ) @ #vk.17 )
+                          case Reveal_Witness
+                          by contradiction /* from formulas */
+                        qed
+                      qed
+                    qed
+                  next
+                    case c_sign
+                    solve( !KU( ~sk.1 ) @ #vk.15 )
+                      case Reveal_Witness
+                      solve( !KU( h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)
+                             ) @ #vk.17 )
+                        case c_h
+                        solve( !KU( sign(<'cosig', 
+                                          h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                                         ~sk.2)
+                               ) @ #vk.16 )
+                          case Witness_Cosign
+                          by contradiction /* from formulas */
+                        next
+                          case c_sign
+                          solve( !KU( ~sk.2 ) @ #vk.19 )
+                            case Reveal_Witness
+                            by contradiction /* from formulas */
+                          qed
+                        qed
+                      qed
+                    qed
+                  qed
+                qed
+              qed
+            qed
+          qed
+        qed
+      next
+        case Owner_NewRecord_case_3
+        solve( !APk( A, pk(x) ) ▶₁ #r )
+          case Register_Agent
+          solve( !WPk( 'W3', pk(x) ) ▶₂ #r )
+            case Register_Witness
+            solve( !WPk( 'W2', pk(x) ) ▶₃ #r )
+              case Register_Witness
+              solve( !KU( sign(<'read', $A, ~id, n>, ~sk) ) @ #vk.9 )
+                case Agent_Request
+                solve( !KU( sign(<'cosig', 
+                                  h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                                 ~sk.1)
+                       ) @ #vk.11 )
+                  case Witness_Cosign
+                  solve( !KU( h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)
+                         ) @ #vk.13 )
+                    case c_h
+                    solve( !KU( sign(<'cosig', 
+                                      h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                                     ~sk.2)
+                           ) @ #vk.14 )
+                      case Witness_Cosign
+                      by contradiction /* from formulas */
+                    next
+                      case c_sign
+                      solve( !KU( ~sk.2 ) @ #vk.16 )
+                        case Reveal_Witness
+                        by contradiction /* from formulas */
+                      qed
+                    qed
+                  qed
+                next
+                  case c_sign
+                  solve( !KU( ~sk.1 ) @ #vk.14 )
+                    case Reveal_Witness
+                    solve( !KU( h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)
+                           ) @ #vk.16 )
+                      case c_h
+                      solve( !KU( sign(<'cosig', 
+                                        h(<<'read', $A, ~id, ~n>, sign(<'read', $A, ~id, ~n>, ~sk)>)>,
+                                       ~sk.2)
+                             ) @ #vk.15 )
+                        case Witness_Cosign
+                        by contradiction /* from formulas */
+                      next
+                        case c_sign
+                        solve( !KU( ~sk.2 ) @ #vk.18 )
+                          case Reveal_Witness
+                          by contradiction /* from formulas */
+                        qed
+                      qed
+                    qed
+                  qed
+                qed
+              next
+                case c_sign
+                solve( !KU( ~sk ) @ #vk.13 )
+                  case Reveal_Agent
+                  solve( !KU( sign(<'cosig', 
+                                    h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                                   ~sk.1)
+                         ) @ #vk.12 )
+                    case Witness_Cosign
+                    solve( !KU( h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)
+                           ) @ #vk.14 )
+                      case c_h
+                      solve( !KU( sign(<'cosig', 
+                                        h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                                       ~sk.2)
+                             ) @ #vk.15 )
+                        case Witness_Cosign
+                        by contradiction /* from formulas */
+                      next
+                        case c_sign
+                        solve( !KU( ~sk.2 ) @ #vk.17 )
+                          case Reveal_Witness
+                          by contradiction /* from formulas */
+                        qed
+                      qed
+                    qed
+                  next
+                    case c_sign
+                    solve( !KU( ~sk.1 ) @ #vk.15 )
+                      case Reveal_Witness
+                      solve( !KU( h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)
+                             ) @ #vk.17 )
+                        case c_h
+                        solve( !KU( sign(<'cosig', 
+                                          h(<<'read', $A, ~id, n>, sign(<'read', $A, ~id, n>, ~sk)>)>,
+                                         ~sk.2)
+                               ) @ #vk.16 )
+                          case Witness_Cosign
+                          by contradiction /* from formulas */
+                        next
+                          case c_sign
+                          solve( !KU( ~sk.2 ) @ #vk.19 )
+                            case Reveal_Witness
+                            by contradiction /* from formulas */
+                          qed
+                        qed
+                      qed
+                    qed
+                  qed
+                qed
+              qed
+            qed
+          qed
+        qed
+      qed
+    next
+      case case_3
+      by contradiction /* from formulas */
+    qed
+  qed
+qed
+
+lemma F_fix_one_witness:
+  all-traces
+  "∀ id k g skg W #s #z #f #x #j.
+    ((((((((Record( id, k ) @ #s) ∧ (GKey( g, skg ) @ #z)) ∧
+          (Forgot( g, id ) @ #f)) ∧
+         (¬(∃ #r. (RevG( g ) @ #r) ∧ (#r < #f)))) ∧
+        (WSaw( W, h(<'forget', g, id, sign(<'forget', g, id>, skg)>) ) @ #x)) ∧
+       (¬(∃ #r. RevW( W ) @ #r))) ∧
+      (∀ g2 A e #r.
+        (GRelease( g2, A, id, e ) @ #r) ⇒
+        (∀ W2 #y. (WSaw( W2, e ) @ #y) ⇒ (#x < #y)))) ∧
+     (K( k ) @ #j)) ⇒
+    (((∃ h1 h2 #r1 #r2.
+        ((RevG( h1 ) @ #r1) ∧ (RevG( h2 ) @ #r2)) ∧ (¬(h1 = h2))) ∨
+      (∃ W1 W2 #r1 #r2.
+        ((RevW( W1 ) @ #r1) ∧ (RevW( W2 ) @ #r2)) ∧ (¬(W1 = W2)))) ∨
+     (∃ #r. RevOwner( ) @ #r))"
+/*
+guarded formula characterizing all counter-examples:
+"∃ id k g skg W #s #z #f #x #j.
+  (Record( id, k ) @ #s) ∧
+  (GKey( g, skg ) @ #z) ∧
+  (Forgot( g, id ) @ #f) ∧
+  (WSaw( W, h(<'forget', g, id, sign(<'forget', g, id>, skg)>) ) @ #x) ∧
+  (K( k ) @ #j)
+ ∧
+  (∀ #r. (RevG( g ) @ #r) ⇒ ¬(#r < #f)) ∧
+  (∀ #r. (RevW( W ) @ #r) ⇒ ⊥) ∧
+  (∀ g2 A e #r.
+    (GRelease( g2, A, id, e ) @ #r)
+   ⇒
+    ∀ W2 #y. (WSaw( W2, e ) @ #y) ⇒ #x < #y) ∧
+  (∀ h1 h2 #r1 #r2. (RevG( h1 ) @ #r1) ∧ (RevG( h2 ) @ #r2) ⇒ h1 = h2) ∧
+  (∀ W1 W2 #r1 #r2. (RevW( W1 ) @ #r1) ∧ (RevW( W2 ) @ #r2) ⇒ W1 = W2) ∧
+  (∀ #r. (RevOwner( ) @ #r) ⇒ ⊥)"
+*/
+by sorry
+
+lemma F_fix_quorum:
+  all-traces
+  "∀ id k g skg Wa Wb #s #z #f #xa #xb #j.
+    (((((((((Record( id, k ) @ #s) ∧ (GKey( g, skg ) @ #z)) ∧
+           (Forgot( g, id ) @ #f)) ∧
+          (¬(∃ #r. (RevG( g ) @ #r) ∧ (#r < #f)))) ∧
+         (WSaw( Wa, h(<'forget', g, id, sign(<'forget', g, id>, skg)>) ) @ #xa)) ∧
+        (WSaw( Wb, h(<'forget', g, id, sign(<'forget', g, id>, skg)>) ) @ #xb)) ∧
+       (¬(Wa = Wb))) ∧
+      (∀ g2 A e #r.
+        (GRelease( g2, A, id, e ) @ #r) ⇒
+        (∀ W2 #y. (WSaw( W2, e ) @ #y) ⇒ ((#xa < #y) ∧ (#xb < #y))))) ∧
+     (K( k ) @ #j)) ⇒
+    (((∃ h1 h2 #r1 #r2.
+        ((RevG( h1 ) @ #r1) ∧ (RevG( h2 ) @ #r2)) ∧ (¬(h1 = h2))) ∨
+      (∃ W1 W2 #r1 #r2.
+        ((RevW( W1 ) @ #r1) ∧ (RevW( W2 ) @ #r2)) ∧ (¬(W1 = W2)))) ∨
+     (∃ #r. RevOwner( ) @ #r))"
+/*
+guarded formula characterizing all counter-examples:
+"∃ id k g skg Wa Wb #s #z #f #xa #xb #j.
+  (Record( id, k ) @ #s) ∧
+  (GKey( g, skg ) @ #z) ∧
+  (Forgot( g, id ) @ #f) ∧
+  (WSaw( Wa, h(<'forget', g, id, sign(<'forget', g, id>, skg)>) ) @ #xa) ∧
+  (WSaw( Wb, h(<'forget', g, id, sign(<'forget', g, id>, skg)>) ) @ #xb) ∧
+  (K( k ) @ #j)
+ ∧
+  (∀ #r. (RevG( g ) @ #r) ⇒ ¬(#r < #f)) ∧
+  (¬(Wa = Wb)) ∧
+  (∀ g2 A e #r.
+    (GRelease( g2, A, id, e ) @ #r)
+   ⇒
+    ∀ W2 #y. (WSaw( W2, e ) @ #y) ⇒ (#xa < #y) ∧ (#xb < #y)) ∧
+  (∀ h1 h2 #r1 #r2. (RevG( h1 ) @ #r1) ∧ (RevG( h2 ) @ #r2) ⇒ h1 = h2) ∧
+  (∀ W1 W2 #r1 #r2. (RevW( W1 ) @ #r1) ∧ (RevW( W2 ) @ #r2) ⇒ W1 = W2) ∧
+  (∀ #r. (RevOwner( ) @ #r) ⇒ ⊥)"
+*/
+by sorry
+
+lemma F_fix_quorum_honest_witnesses:
+  all-traces
+  "∀ id k g skg Wa Wb #s #z #f #xa #xb #j.
+    (((((((((Record( id, k ) @ #s) ∧ (GKey( g, skg ) @ #z)) ∧
+           (Forgot( g, id ) @ #f)) ∧
+          (¬(∃ #r. (RevG( g ) @ #r) ∧ (#r < #f)))) ∧
+         (WSaw( Wa, h(<'forget', g, id, sign(<'forget', g, id>, skg)>) ) @ #xa)) ∧
+        (WSaw( Wb, h(<'forget', g, id, sign(<'forget', g, id>, skg)>) ) @ #xb)) ∧
+       (¬(Wa = Wb))) ∧
+      (∀ g2 A e #r.
+        (GRelease( g2, A, id, e ) @ #r) ⇒
+        (∀ W2 #y. (WSaw( W2, e ) @ #y) ⇒ ((#xa < #y) ∧ (#xb < #y))))) ∧
+     (K( k ) @ #j)) ⇒
+    (((∃ h1 h2 #r1 #r2.
+        ((RevG( h1 ) @ #r1) ∧ (RevG( h2 ) @ #r2)) ∧ (¬(h1 = h2))) ∨
+      (∃ W1 #r1. RevW( W1 ) @ #r1)) ∨
+     (∃ #r. RevOwner( ) @ #r))"
+/*
+guarded formula characterizing all counter-examples:
+"∃ id k g skg Wa Wb #s #z #f #xa #xb #j.
+  (Record( id, k ) @ #s) ∧
+  (GKey( g, skg ) @ #z) ∧
+  (Forgot( g, id ) @ #f) ∧
+  (WSaw( Wa, h(<'forget', g, id, sign(<'forget', g, id>, skg)>) ) @ #xa) ∧
+  (WSaw( Wb, h(<'forget', g, id, sign(<'forget', g, id>, skg)>) ) @ #xb) ∧
+  (K( k ) @ #j)
+ ∧
+  (∀ #r. (RevG( g ) @ #r) ⇒ ¬(#r < #f)) ∧
+  (¬(Wa = Wb)) ∧
+  (∀ g2 A e #r.
+    (GRelease( g2, A, id, e ) @ #r)
+   ⇒
+    ∀ W2 #y. (WSaw( W2, e ) @ #y) ⇒ (#xa < #y) ∧ (#xb < #y)) ∧
+  (∀ h1 h2 #r1 #r2. (RevG( h1 ) @ #r1) ∧ (RevG( h2 ) @ #r2) ⇒ h1 = h2) ∧
+  (∀ W1 #r1. (RevW( W1 ) @ #r1) ⇒ ⊥) ∧
+  (∀ #r. (RevOwner( ) @ #r) ⇒ ⊥)"
+*/
+by sorry
+
+lemma F_fix_no_compromise:
+  all-traces
+  "∀ id g skg Wa Wb g2 A e #z #f #xa #xb #r.
+    ((((((((((GKey( g, skg ) @ #z) ∧ (Forgot( g, id ) @ #f)) ∧
+            (WSaw( Wa, h(<'forget', g, id, sign(<'forget', g, id>, skg)>) ) @ #xa)) ∧
+           (WSaw( Wb, h(<'forget', g, id, sign(<'forget', g, id>, skg)>) ) @ #xb)) ∧
+          (¬(Wa = Wb))) ∧
+         (GRelease( g2, A, id, e ) @ #r)) ∧
+        (∀ W2 #y. (WSaw( W2, e ) @ #y) ⇒ ((#xa < #y) ∧ (#xb < #y)))) ∧
+       (¬(∃ h #q. RevG( h ) @ #q))) ∧
+      (¬(∃ W #q. RevW( W ) @ #q))) ∧
+     (¬(∃ #q. RevOwner( ) @ #q))) ⇒
+    (⊥)"
+/*
+guarded formula characterizing all counter-examples:
+"∃ id g skg Wa Wb g2 A e #z #f #xa #xb #r.
+  (GKey( g, skg ) @ #z) ∧
+  (Forgot( g, id ) @ #f) ∧
+  (WSaw( Wa, h(<'forget', g, id, sign(<'forget', g, id>, skg)>) ) @ #xa) ∧
+  (WSaw( Wb, h(<'forget', g, id, sign(<'forget', g, id>, skg)>) ) @ #xb) ∧
+  (GRelease( g2, A, id, e ) @ #r)
+ ∧
+  (¬(Wa = Wb)) ∧
+  (∀ W2 #y. (WSaw( W2, e ) @ #y) ⇒ (#xa < #y) ∧ (#xb < #y)) ∧
+  (∀ h #q. (RevG( h ) @ #q) ⇒ ⊥) ∧
+  (∀ W #q. (RevW( W ) @ #q) ⇒ ⊥) ∧
+  (∀ #q. (RevOwner( ) @ #q) ⇒ ⊥)"
+*/
+by sorry
+
+lemma F_fix_boundary_prior_share:
+  exists-trace
+  "∃ id k g skg Wa Wb A n skA W #s #z #f #xa #xb #j #w #a.
+    (((((((((((((((Record( id, k ) @ #s) ∧ (GKey( g, skg ) @ #z)) ∧
+                 (Forgot( g, id ) @ #f)) ∧
+                (WSaw( Wa, h(<'forget', g, id, sign(<'forget', g, id>, skg)>) ) @ #xa)) ∧
+               (WSaw( Wb, h(<'forget', g, id, sign(<'forget', g, id>, skg)>) ) @ #xb)) ∧
+              (¬(Wa = Wb))) ∧
+             (K( k ) @ #j)) ∧
+            (#f < #j)) ∧
+           (¬(∃ #j0. (K( k ) @ #j0) ∧ (#j0 < #f)))) ∧
+          (AgentKey( A, skA ) @ #a)) ∧
+         (WSaw( W, h(<<'read', A, id, n>, sign(<'read', A, id, n>, skA)>)
+          ) @ #w)) ∧
+        (#w < #f)) ∧
+       (¬(∃ W2 #r. RevW( W2 ) @ #r))) ∧
+      (¬(∃ #r. RevOwner( ) @ #r))) ∧
+     (¬(∃ #r. RevG( g ) @ #r))) ∧
+    (¬(∃ h1 h2 #r1 #r2.
+        ((RevG( h1 ) @ #r1) ∧ (RevG( h2 ) @ #r2)) ∧ (¬(h1 = h2))))"
+/*
+guarded formula characterizing all satisfying traces:
+"∃ id k g skg Wa Wb A n skA W #s #z #f #xa #xb #j #w #a.
+  (Record( id, k ) @ #s) ∧
+  (GKey( g, skg ) @ #z) ∧
+  (Forgot( g, id ) @ #f) ∧
+  (WSaw( Wa, h(<'forget', g, id, sign(<'forget', g, id>, skg)>) ) @ #xa) ∧
+  (WSaw( Wb, h(<'forget', g, id, sign(<'forget', g, id>, skg)>) ) @ #xb) ∧
+  (K( k ) @ #j) ∧
+  (AgentKey( A, skA ) @ #a) ∧
+  (WSaw( W, h(<<'read', A, id, n>, sign(<'read', A, id, n>, skA)>) ) @ #w)
+ ∧
+  (¬(Wa = Wb)) ∧
+  (#f < #j) ∧
+  (∀ #j0. (K( k ) @ #j0) ⇒ ¬(#j0 < #f)) ∧
+  (#w < #f) ∧
+  (∀ W2 #r. (RevW( W2 ) @ #r) ⇒ ⊥) ∧
+  (∀ #r. (RevOwner( ) @ #r) ⇒ ⊥) ∧
+  (∀ #r. (RevG( g ) @ #r) ⇒ ⊥) ∧
+  (∀ h1 h2 #r1 #r2. (RevG( h1 ) @ #r1) ∧ (RevG( h2 ) @ #r2) ⇒ h1 = h2)"
+*/
+by sorry
+
+/*
+WARNING: the following wellformedness checks failed!
+
+Derivation Checks
+=================
+
+  Derivation checks timed out.
+  Use --derivcheck-timeout=INT to configure timeout.
+  Set to 0 to deactivate for no timeout.
+*/
+
+/*
+Generated from:
+Tamarin version 1.12.0
+Maude version 3.5.1
+Git revision: UNKNOWN, branch: UNKNOWN
+Compiled at: 2026-03-08 09:49:47.765662 UTC
+*/
+
+end
+
+==============================================================================
+summary of summaries:
+
+analyzed: readmark_threshold_fix.spthy
+
+  processing time: 134.89s
+  
+  WARNING: 1 wellformedness check failed!
+           The analysis results might be wrong!
+  
+  executable (exists-trace): analysis incomplete (1 steps)
+  executable_forget_then_read_other (exists-trace): analysis incomplete (1 steps)
+  S1_no_read_without_trace (all-traces): analysis incomplete (1 steps)
+  S1_honest_agent (all-traces): analysis incomplete (1 steps)
+  T_one_guardian_not_enough (all-traces): analysis incomplete (1 steps)
+  T_two_guardians_suffice (exists-trace): analysis incomplete (1 steps)
+  wsaw_in_trust_set (all-traces): analysis incomplete (1 steps)
+  gserve_in_trust_set (all-traces): analysis incomplete (1 steps)
+  cosig_auth (all-traces): verified (784 steps)
+  F_fix_one_witness (all-traces): analysis incomplete (1 steps)
+  F_fix_quorum (all-traces): analysis incomplete (1 steps)
+  F_fix_quorum_honest_witnesses (all-traces): analysis incomplete (1 steps)
+  F_fix_no_compromise (all-traces): analysis incomplete (1 steps)
+  F_fix_boundary_prior_share (exists-trace): analysis incomplete (1 steps)
+
+==============================================================================
