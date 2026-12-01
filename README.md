@@ -1,6 +1,6 @@
 # Mnemoward
 
-**No read without a trace.** An AI agent gets the key to your private record only after its read request is in a public log cosigned by independent witnesses. You see every read and every denied attempt, and when you forget a record you get a receipt that its key no longer exists.
+**No read without a trace.** An AI agent gets the key to your private record only after its read request is in a public log cosigned by witnesses meant to be run by independent operators (on the dev log they are still local test keys, see Limits). You see every read and every denied attempt, and when you forget a record you get a receipt that its key no longer exists.
 
 Status: experimental prototype (v0.3). Not audited. Do not use for real data yet.
 

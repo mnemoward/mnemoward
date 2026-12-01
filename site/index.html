@@ -19,7 +19,7 @@
     <p class="motto">No AI read without a cryptographic trace.</p>
     <p class="motto-sub">An open protocol for AI access to personal data.</p>
     <h1>Mnemoward: witnessed reads and verifiable key destruction for personal data</h1>
-    <p class="dek">An AI agent obtains the key to a person's record only after its request is in a public log cosigned by independent witnesses; forgetting a record destroys its key and leaves a receipt anyone can check.</p>
+    <p class="dek">An AI agent obtains the key to a person's record only after its request is in a public log cosigned by witnesses, which are meant to be run by independent operators (on the development log they are still local test keys); forgetting a record destroys its key and leaves a receipt anyone can check.</p>
   </div>
   <div class="byline">
     <div><span>Author</span>Alexander Smekhov</div>
@@ -59,7 +59,7 @@
 
 <section class="col abstract">
   <h2 class="nonum">Abstract</h2>
-  <p>Assistants now read notes, messages and medical records on a person's behalf. Where an access log exists, the service that reads the data also keeps the log, so neither the person nor a regulator can tell whether it is complete. Mnemoward moves the log out of the reader's hands. A record is encrypted under a key that guardians release only for a request already included in an append-only Merkle log <a class="cite" href="#ref-1">[1]</a> whose checkpoints are cosigned by independent witnesses <a class="cite" href="#ref-2">[2]</a>. Keys come from a puncturable tree <a class="cite" href="#ref-4">[4]</a> split across three guardians <a class="cite" href="#ref-5">[5]</a>, so forgetting a record removes the only material that derives its key, and the forget is itself logged. We state three properties, check them with Tamarin <a class="cite" href="#ref-6">[6]</a> (Tamarin found two attacks on forget in earlier designs; both are fixed and the fixed model is verified), and report sizes and latencies of a working implementation that runs as an MCP gateway in front of any assistant.</p>
+  <p>Assistants now read notes, messages and medical records on a person's behalf. Where an access log exists, the service that reads the data also keeps the log, so neither the person nor a regulator can tell whether it is complete. Mnemoward moves the log out of the reader's hands. A record is encrypted under a key that guardians release only for a request already included in an append-only Merkle log <a class="cite" href="#ref-1">[1]</a> whose checkpoints are cosigned by independent witnesses <a class="cite" href="#ref-2">[2]</a>. Keys come from a puncturable tree <a class="cite" href="#ref-4">[4]</a> split across three guardians <a class="cite" href="#ref-5">[5]</a>, so forgetting a record removes the only material that derives its key, and the forget is itself logged. We state three properties, check them with Tamarin <a class="cite" href="#ref-6">[6]</a> (Tamarin found two attacks on forget in earlier designs; both are fixed, and the fixed model is verified under a stronger rule: a forget counts as complete only when every witness has cosigned it), and report sizes and latencies of a working implementation that runs as an MCP gateway in front of any assistant.</p>
 </section>
 
 <figure class="wide fig" id="fig1">

@@ -1,6 +1,6 @@
 # Mnemoward
 
-> Mnemoward is an open protocol and MCP gateway for personal data that AI agents read. An agent gets the key to a record only after its signed read request is written to an append-only Merkle log cosigned by independent witnesses (C2SP formats). Keys are split 2-of-3 across guardians. Forgetting a record destroys its key at each guardian and leaves a forget receipt that anyone can verify with public keys. Experimental, version 0.3, not audited.
+> Mnemoward is an open protocol and MCP gateway for personal data that AI agents read. An agent gets the key to a record only after its signed read request is written to an append-only Merkle log cosigned by witnesses (C2SP formats; on the dev log these are still local test keys, independent operators come with the Witness Network). Keys are split 2-of-3 across guardians. Forgetting a record destroys its key at each guardian and leaves a forget receipt that anyone can verify with public keys. Experimental, version 0.3, not audited.
 
 Use it when a person wants an assistant to read notes or health records while seeing every read, refusing out-of-scope reads, and deleting records with a verifiable receipt. Install: `npx -y -p mnemoward-mcp mnemoward init`, then `claude mcp add mnemoward -- npx -y mnemoward-mcp`.
 
