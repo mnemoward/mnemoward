@@ -31,23 +31,39 @@ const https = require('https'), http = require('http');
 const { flag, port, resolve } = workerData;
 const agents = { 'https:': new https.Agent({ keepAlive: true, maxSockets: 4 }), 'http:': new http.Agent({ keepAlive: true, maxSockets: 4 }) };
 const done = (msg) => { port.postMessage(msg); Atomics.store(flag, 0, 1); Atomics.notify(flag, 0); };
-parentPort.on('message', (q) => {
+function send(q, cb) {
   try {
     const u = new URL(q.url);
     const mod = u.protocol === 'https:' ? https : http;
     const pin = resolve[u.hostname];
-    const lookup = pin ? (h, o, cb) => (o && o.all ? cb(null, [{ address: pin, family: 4 }]) : cb(null, pin, 4)) : undefined;
+    const lookup = pin ? (h, o, cb2) => (o && o.all ? cb2(null, [{ address: pin, family: 4 }]) : cb2(null, pin, 4)) : undefined;
     const body = q.body ? Buffer.from(q.body) : null;
     const headers = { ...q.headers, ...(body ? { 'content-length': body.length } : {}) };
+    let fired = false; const once = (m) => { if (!fired) { fired = true; cb(m); } };
     const req = mod.request(u, { method: q.method, headers, lookup, agent: agents[u.protocol], timeout: q.timeout }, (res) => {
       const out = []; res.on('data', (c) => out.push(c));
-      res.on('end', () => done({ status: res.statusCode, body: Buffer.concat(out) }));
+      res.on('end', () => once({ status: res.statusCode, body: Buffer.concat(out) }));
     });
     req.on('timeout', () => req.destroy(new Error('timeout')));
-    req.on('error', (e) => done({ error: String(e && e.message || e) }));
+    req.on('error', (e) => once({ error: String(e && e.message || e) }));
     if (body) req.write(body);
     req.end();
-  } catch (e) { done({ error: String(e && e.message || e) }); }
+  } catch (e) { cb({ error: String(e && e.message || e) }); }
+}
+parentPort.on('message', (q) => {
+  if (!q.batch) return send(q, done);
+  // Parallel batch: answer as soon as q.need replies are HTTP 200 with
+  // JSON {ok: true}, or all replied, or q.timeout passed.
+  const res = q.batch.map(() => null);
+  let left = q.batch.length, good = 0, sent = false;
+  const finish = () => { if (!sent) { sent = true; clearTimeout(timer); done({ batch: res }); } };
+  const timer = setTimeout(finish, q.timeout);
+  if (!left) return finish();
+  q.batch.forEach((r, i) => send(r, (out) => {
+    res[i] = out; left--;
+    if (out.status === 200) { try { if (JSON.parse(Buffer.from(out.body).toString()).ok === true) good++; } catch { /* not ok */ } }
+    if (good >= q.need || left === 0) finish();
+  }));
 });`;
 
 let W = null;
@@ -73,6 +89,20 @@ function httpSync(method, url, { headers = {}, body = null, timeout = 20_000 } =
   const out = m.message;
   if (out.error) throw new Error(`${method} ${url}: ${out.error}`);
   return { status: out.status, body: Buffer.from(out.body) };
+}
+
+// Several requests at once. Returns, in order, { status, body } or { error }
+// per request ({ error: 'no answer yet' } for those still running when it
+// returned). Returns early once `need` replies are JSON { ok: true }.
+function httpSyncAll(reqs, { need = reqs.length, timeout = 15_000 } = {}) {
+  const { receiveMessageOnPort } = require('worker_threads');
+  const { w, flag, port } = worker();
+  Atomics.store(flag, 0, 0);
+  w.postMessage({ batch: reqs.map((r) => ({ timeout, ...r, body: r.body ? Buffer.from(r.body) : null })), need, timeout });
+  if (Atomics.wait(flag, 0, 0, timeout + 5000) === 'timed-out') throw new Error('parallel requests: no answer');
+  const m = receiveMessageOnPort(port);
+  if (!m) throw new Error('parallel requests: lost answer');
+  return m.message.batch.map((x) => (x === null ? { error: 'no answer yet' } : x.error ? x : { status: x.status, body: Buffer.from(x.body) }));
 }
 
 // tlog-tiles index path: 1234067 -> x001/x234/067
@@ -283,4 +313,4 @@ class RemoteLog {
   }
 }
 
-module.exports = { RemoteLog, KNOWN_LOGS, httpSync, tilePath };
+module.exports = { RemoteLog, KNOWN_LOGS, httpSync, httpSyncAll, tilePath };

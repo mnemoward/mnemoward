@@ -646,10 +646,17 @@ class ThresholdGate {
   }
   release(receipt) {
     const parts = [], why = [];
-    for (const g of this.guardians) {
-      const r = g.release(receipt);
+    // Remote guardians over HTTP are asked all at once; the read goes on as
+    // soon as t of them released, so a slow or dead guardian costs nothing.
+    // The checks are the same: each guardian still verifies on its own.
+    const answers = this.guardians.length && this.guardians.every((g) => g.http)
+      ? require('./remote').httpSyncAll(this.guardians.map((g) => g.releaseRequest(receipt)), { need: this.t, timeout: this.releaseTimeoutMs || 15_000 })
+        .map((r, i) => this.guardians[i].releaseAnswer(r))
+      : null;
+    this.guardians.forEach((g, i) => {
+      const r = answers ? answers[i] : g.release(receipt);
       if (r.ok) parts.push(r); else why.push(`${g.name}: ${r.why}`);
-    }
+    });
     if (parts.length < this.t) return { ok: false, why: `only ${parts.length} of ${this.t} guardians released (${why.join('; ')})` };
     return { ok: true, t: this.t, parts };
   }

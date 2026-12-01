@@ -122,6 +122,7 @@ class RemoteGuardian {
     this.url = url; this.index = index; this.name = name || 'guardian' + index;
     this.pub = pub; this.encPub = encPub; this.owner = owner; this.log = log; this.clock = clock;
     this.transport = transport || httpTransport(url);
+    this.http = !transport;            // plain HTTP: release can run in parallel with peers
     this.online = true; this.readMode = 'strict'; this.unwitnessed = [];
     this.lastError = null;
   }
@@ -157,6 +158,20 @@ class RemoteGuardian {
   revoke(agentPub) { const r = this.admin('revoke', { agent: agentPub }); if (!r.ok) throw new Error(this.name + ': ' + r.why); }
   setPeers(peers) { return this.admin('setPeers', { peers }); }
   release(receipt) { return this.call('POST', '/release', { receipt }); }
+  // The same release as a raw HTTP request, for ThresholdGate to send to all
+  // guardians at once; `releaseAnswer` turns the reply into release()'s result.
+  releaseRequest(receipt) {
+    return { method: 'POST', url: this.url.replace(/\/+$/, '') + '/release',
+      headers: { 'content-type': 'application/json' }, body: Buffer.from(JSON.stringify({ receipt })) };
+  }
+  releaseAnswer(r) {
+    if (r.error) {
+      if (r.error !== 'no answer yet') { this.online = false; this.lastError = r.error; }
+      return { ok: false, why: this.name + (r.error === 'no answer yet' ? ' not needed (enough guardians answered first)' : ' offline (' + r.error + ')') };
+    }
+    this.online = true; this.lastError = null;
+    try { return JSON.parse(r.body.toString()); } catch { return { ok: false, why: this.name + ': bad answer HTTP ' + r.status }; }
+  }
   // The guardian punctures and signs; the owner's device logs the statement.
   // The owner's reason for a forget stays on the owner's device.
   forget(id, witnesses) {
