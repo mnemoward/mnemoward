@@ -14,6 +14,8 @@
 <header class="masthead">
   <div class="col">
     <p class="kicker">Protocol draft · v0.3</p>
+    <p class="motto">No AI read without a cryptographic trace.</p>
+    <p class="motto-sub">An open protocol for AI access to personal data.</p>
     <h1>Mnemoward: witnessed reads and verifiable key destruction for personal data</h1>
     <p class="dek">An AI agent obtains the key to a person's record only after its request is in a public log cosigned by independent witnesses; forgetting a record destroys its key and leaves a receipt anyone can check.</p>
   </div>
@@ -26,6 +28,33 @@
 </header>
 
 <main>
+<figure class="wide fig interactive" id="try">
+  <div class="ix-task">
+    <p class="ix-prompt" id="ix-prompt"></p>
+    <div class="ix-ctl" role="group" aria-label="Owner and agent actions">
+      <div class="grp"><span class="gl">Owner</span><button id="b-allow" type="button">Allow</button><button id="b-deny" type="button">Deny</button></div>
+      <div class="grp"><span class="gl">Other agent</span><button id="b-coach" type="button">Coach app requests diary</button></div>
+      <div class="grp"><span class="gl">Owner</span><button id="b-del" type="button">Delete record</button></div>
+      <div class="grp"><span class="gl">Agent</span><button id="b-retry" type="button">Health assistant tries again</button></div>
+      <div class="grp"><span class="gl">Anyone</span><button id="b-verify" type="button">Verify receipt</button><button id="b-tamper" type="button">Tamper receipt</button></div>
+    </div>
+  </div>
+  <div class="ix">
+    <div class="ix-left">
+      <div class="ix-head">Messages</div>
+      <svg id="ix-seq" class="seq small" viewBox="0 0 520 80" role="img" aria-label="Messages between agents, log, witnesses, guardians and owner"></svg>
+    </div>
+    <div class="ix-right">
+      <div class="ix-head">State</div>
+      <div class="ix-block"><div class="lbl">Log</div><ol id="ix-log" class="logl" start="0"></ol><div class="root">root <code id="ix-root">(empty)</code> · size <span id="ix-size">0</span> · cosigned <span id="ix-cos">0 of 3</span></div></div>
+      <div class="ix-block"><div class="lbl">Key tree of guardian 1 (all three puncture the same leaf), depth 3</div><svg id="ix-tree" class="tree mini" viewBox="0 0 440 150" role="img" aria-label="Key tree of guardian 1"></svg></div>
+      <div class="ix-block"><div class="lbl">Output</div><pre id="ix-out" class="out" aria-live="polite"></pre></div>
+    </div>
+  </div>
+  <div class="ix-foot"><button id="b-reset" type="button">Reset</button><span id="ix-alg" class="ix-alg"></span></div>
+  <figcaption><b>Figure 1.</b> Try the protocol. You are the owner of two records. Every action runs in this page with WebCrypto: AES-256-GCM records, a random record key split 2 of 3 with Shamir's scheme across three guardians, each share sealed under that guardian's HMAC-SHA-256 key tree, signatures by agents, witnesses and guardians, and an RFC 6962 Merkle log. Trees have depth 3 here instead of 32.</figcaption>
+</figure>
+
 <section class="col abstract">
   <h2 class="nonum">Abstract</h2>
   <p>Assistants now read notes, messages and medical records on a person's behalf. Where an access log exists, the service that reads the data also keeps the log, so neither the person nor a regulator can tell whether it is complete. Mnemoward moves the log out of the reader's hands. A record is encrypted under a key that guardians release only for a request already included in an append-only Merkle log <a class="cite" href="#ref-1">[1]</a> whose checkpoints are cosigned by independent witnesses <a class="cite" href="#ref-2">[2]</a>. Keys come from a puncturable tree <a class="cite" href="#ref-4">[4]</a> split across three guardians <a class="cite" href="#ref-5">[5]</a>, so forgetting a record removes the only material that derives its key, and the forget is itself logged. We state three properties, check them with Tamarin <a class="cite" href="#ref-6">[6]</a> (one was false in the first design and is fixed), and report sizes and latencies of a working implementation that runs as an MCP gateway in front of any assistant.</p>
@@ -52,7 +81,7 @@
       <line x1="514" y1="400" x2="906" y2="400" marker-end="url(#ah)" class="dash"/><text x="710" y="392"><tspan class="n">7 </tspan>witnessed view: every request, refused ones too</text>
     </g>
   </svg>
-  <figcaption><b>Figure 1.</b> One read. The key exists for the agent only after step 3: guardians check that the request is included in a checkpoint carrying k fresh witness cosignatures. Policy is evaluated last, so refused requests are logged as well. The owner reads the log through the witnesses, not through the log operator.</figcaption>
+  <figcaption><b>Figure 2.</b> One read. The key exists for the agent only after step 3: guardians check that the request is included in a checkpoint carrying k fresh witness cosignatures. Policy is evaluated last, so refused requests are logged as well. The owner reads the log through the witnesses, not through the log operator.</figcaption>
 </figure>
 
 <section class="col">
@@ -65,10 +94,10 @@
 <section class="col">
   <h2 id="protocol"><span class="num">2</span>Protocol</h2>
   <h3>2.1 Read</h3>
-  <p>An agent signs a request naming itself, the records and a purpose. The request is appended to the log as a hash plus a copy encrypted to the owner, so the public log reveals that a request happened, not its content. Witnesses cosign a checkpoint only if it extends the history they have already seen, in the C2SP formats used by the Go checksum database and the Witness Network <a class="cite" href="#ref-2">[2]</a>. Each guardian checks, in a fixed order, the agent's signature, freshness, the witness quorum, the inclusion proof, that the logged copy is readable by the owner, its own view of the log, and only then the owner's grant (Figure 1).</p>
+  <p>An agent signs a request naming itself, the records and a purpose. The request is appended to the log as a hash plus a copy encrypted to the owner, so the public log reveals that a request happened, not its content. Witnesses cosign a checkpoint only if it extends the history they have already seen, in the C2SP formats used by the Go checksum database and the Witness Network <a class="cite" href="#ref-2">[2]</a>. Each guardian checks, in a fixed order, the agent's signature, freshness, the witness quorum, the inclusion proof, that the logged copy is readable by the owner, its own view of the log, and only then the owner's grant (Figure 2).</p>
 
   <h3>2.2 Forget</h3>
-  <p>Record keys are derived from a GGM tree <a class="cite" href="#ref-4">[4]</a>: a node seed <i>s</i> has children HMAC(<i>s</i>, "L") and HMAC(<i>s</i>, "R"), and leaf <i>i</i> yields the key of record <i>i</i>. A guardian does not store the root. It stores a frontier: the smallest set of nodes whose subtrees cover every live leaf. To forget a leaf it deletes the covering node and keeps only the siblings along the path (Figure 2). No stored seed can then derive the forgotten leaf without inverting HMAC, while every other leaf derives exactly the key it had before. The guardian signs a statement with the frontier's shape before and after and logs it.</p>
+  <p>Record keys are derived from a GGM tree <a class="cite" href="#ref-4">[4]</a>: a node seed <i>s</i> has children HMAC(<i>s</i>, "L") and HMAC(<i>s</i>, "R"), and leaf <i>i</i> yields the key of record <i>i</i>. A guardian does not store the root. It stores a frontier: the smallest set of nodes whose subtrees cover every live leaf. To forget a leaf it deletes the covering node and keeps only the siblings along the path (Figure 3). No stored seed can then derive the forgotten leaf without inverting HMAC, while every other leaf derives exactly the key it had before. The guardian signs a statement with the frontier's shape before and after and logs it.</p>
 </section>
 
 <figure class="wide fig" id="fig2">
@@ -81,7 +110,7 @@
       <rect x="450" y="-11" width="14" height="14" rx="2" class="nd gone"/><text x="472" y="1">erased, no longer derivable</text>
     </g>
   </svg>
-  <figcaption><b>Figure 2.</b> Forgetting leaf 2 in a tree of depth 3. Before, the guardian stores only the root. After, it stores the three siblings of the path (highlighted) and nothing that derives leaf 2. In the implementation the depth is 32; the frontier holds at most (forgets × depth) seeds.</figcaption>
+  <figcaption><b>Figure 3.</b> Forgetting leaf 2 in a tree of depth 3. Before, the guardian stores only the root. After, it stores the three siblings of the path (highlighted) and nothing that derives leaf 2. In the implementation the depth is 32; the frontier holds at most (forgets × depth) seeds.</figcaption>
 </figure>
 
 <section class="col">
@@ -89,27 +118,6 @@
   <p>A record key <i>DK</i> is random and never stored whole. The owner's device splits it with Shamir's scheme <a class="cite" href="#ref-5">[5]</a> into three shares; share <i>i</i> is stored encrypted under guardian <i>i</i>'s leaf key. Each guardian checks the logged request independently and seals only its share to the agent; any two shares rebuild <i>DK</i>. One compromised guardian therefore releases nothing useful. Before any release a guardian scans the log and applies every forget signed by its peers; Section 3 explains why this step is necessary.</p>
 </section>
 
-<figure class="wide fig interactive" id="fig3">
-  <div class="ix">
-    <div class="ix-left">
-      <div class="ix-head">Messages</div>
-      <svg id="ix-seq" class="seq small" viewBox="0 0 520 80" role="img" aria-label="Messages between agents, log, witnesses, guardian and owner, step by step"></svg>
-    </div>
-    <div class="ix-right">
-      <div class="ix-head">State</div>
-      <div class="ix-block"><div class="lbl">Log</div><ol id="ix-log" class="logl" start="0"></ol><div class="root">root <code id="ix-root">(empty)</code> · size <span id="ix-size">0</span> · cosigned <span id="ix-cos">0 of 3</span></div></div>
-      <div class="ix-block"><div class="lbl">Guardian key tree, depth 3</div><svg id="ix-tree" class="tree mini" viewBox="0 0 440 150" role="img" aria-label="Key tree of the guardian"></svg></div>
-      <div class="ix-block"><div class="lbl">Output</div><pre id="ix-out" class="out">Press Step to begin.</pre></div>
-    </div>
-  </div>
-  <div class="ix-ctl">
-    <button id="ix-step" type="button">Step</button>
-    <button id="ix-reset" type="button">Reset</button>
-    <span id="ix-status" class="ix-status">Step 0 of 6</span>
-    <span id="ix-alg" class="ix-alg"></span>
-  </div>
-  <figcaption><b>Figure 3.</b> Interactive: one read, one refusal, one forget. Everything runs in this page with WebCrypto: an HMAC-SHA-256 key tree, AES-256-GCM records, signatures by the agents, witnesses and guardian, and an RFC 6962 Merkle log. For clarity the figure uses one guardian instead of 2 of 3 and a tree of depth 3.</figcaption>
-</figure>
 
 <section class="col">
   <h2 id="properties"><span class="num">3</span>Properties</h2>
