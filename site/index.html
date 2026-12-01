@@ -126,18 +126,47 @@
   <div class="prop">
     <p class="ph"><b>Property 1</b> (No read without a trace).</p>
     <p>If anyone recovers a record key, an honest witness already holds a request for that record signed by some agent. The owner's auditor sees it, or obtains a transferable proof that the log equivocated.</p>
-    <p class="status"><span class="st ok">verified</span> Tamarin, unbounded records, agents and sessions; lemma <code>S1_no_read_without_trace</code> in <a href="https://github.com/mnemoward/mnemoward/blob/main/tamarin/readmark_threshold.spthy">readmark_threshold.spthy</a>.</p>
+    <p class="status"><span class="st ok">verified</span> Tamarin, unbounded records, agents and sessions; lemmas <code>S1_no_read_without_trace</code> and <code>S1_honest_agent</code>, re-proved on 1 December 2026 in the fixed model with witnesses and forget sync (1539 and 6557 steps). Not claimed: that the key stays with the agent that asked. In the single-gate model <code>S1_agent_bound</code> is falsified, because an agent can pass a released key on; the log still names the agent that requested it.</p>
   </div>
   <div class="prop">
     <p class="ph"><b>Property 2</b> (Threshold).</p>
     <p>With n = 3 guardians and threshold t = 2, one fully compromised guardian cannot obtain a record key without a witnessed request.</p>
-    <p class="status"><span class="st ok">verified</span> lemma <code>T_one_guardian_not_enough</code>; the sanity lemma that two compromised guardians do succeed is also verified.</p>
+    <p class="status"><span class="st ok">verified</span> lemma <code>T_one_guardian_not_enough</code>, re-proved in the fixed model (6136 steps); the sanity lemma <code>T_two_guardians_suffice</code> confirms that two compromised guardians do succeed, so t = 2 is the real bound.</p>
   </div>
   <div class="prop">
     <p class="ph"><b>Property 3</b> (Forget after logging).</p>
     <p>After a forget is complete, that is, all n guardians have punctured and all n witnesses have cosigned a checkpoint containing it, no request logged later opens the record while at most one witness and at most one guardian are compromised (n = 3). Forget and read quorums must satisfy q<sub>forget</sub> + q<sub>read</sub> − n &gt; f.</p>
-    <p class="status"><span class="st ok">verified with all-witness forget</span> lemma <code>F_fix_all_witnesses</code> (one compromised witness and one compromised guardian), <code>F_fix_quorum_honest_witnesses</code> and <code>F_fix_no_compromise</code>, model bounded to 3 witnesses and 3 guardians, <a href="https://github.com/mnemoward/mnemoward/blob/main/tamarin/readmark_threshold_fix.spthy">readmark_threshold_fix.spthy</a>. <span class="st warn">quorum variant falsified, see attack 2</span> Tamarin found two attacks on earlier versions. Attack 1: an agent keeps one share from before the forget and gets the second from a guardian that missed it; guardians now apply each other's forgets from the log (<code>demo.js</code> scenario 15). Attack 2: a forget cosigned by 2 of 3 witnesses, one compromised, is hidden from the third witness by a log fork; a forget now counts as complete only when all witnesses have cosigned it, and unsafe quorum settings are rejected (scenario 16). Expected boundary: a share obtained before the forget plus one compromised guardian still yields the key.</p>
+    <p class="status"><span class="st ok">verified with all-witness forget</span> lemma <code>F_fix_all_witnesses</code> (one compromised witness and one compromised guardian), <code>F_fix_quorum_honest_witnesses</code> and <code>F_fix_no_compromise</code>, model bounded to 3 witnesses and 3 guardians, <a href="https://github.com/mnemoward/mnemoward/blob/main/tamarin/readmark_threshold_fix.spthy">readmark_threshold_fix.spthy</a>. <span class="st warn">quorum variant falsified, see attack 2</span> Tamarin found two attacks on earlier versions. Attack 1: an agent keeps one share from before the forget and gets the second from a guardian that missed it; guardians now apply each other's forgets from the log (<code>demo.js</code> scenario 15). Attack 2: a forget cosigned by 2 of 3 witnesses, one compromised, is hidden from the third witness by a log fork; a forget now counts as complete only when all witnesses have cosigned it, and unsafe quorum settings are rejected (scenario 16). A forget seen by only one witness can be bypassed with no compromise at all (<code>F_fix_one_witness</code>, falsified in 24 steps). Boundary, now shown by a concrete trace (<code>F_fix_boundary_prior_share</code>): a share obtained before the forget plus one compromised guardian still yields the key; the early request is in the log and visible to the owner. With more witnesses the all-witness rule can be relaxed, for example 4 witnesses and a forget quorum of 3.</p>
   </div>
+  <p><b>All checks.</b> Every lemma, its result and the size of the proof or attack trace. The fixed model is proved one lemma per run; outputs, models and a script to rerun them are in <a href="https://github.com/mnemoward/mnemoward/blob/main/tamarin/README.md">tamarin/</a>. Tamarin 1.12.0, last run 1 December 2026.</p>
+</section>
+<div class="tablewrap mid">
+  <table class="eval">
+    <thead><tr><th>Lemma</th><th>Result</th><th>Meaning</th></tr></thead>
+    <tbody>
+      <tr><td colspan="3"><i>Fixed threshold model, 3 witnesses, 3 guardians</i></td></tr>
+      <tr><td><code>executable</code>, <code>executable_forget_then_read_other</code></td><td class="v">trace, 9 / 11</td><td>the model can read, and can forget one record and still read another</td></tr>
+      <tr><td><code>S1_no_read_without_trace</code></td><td class="v">verified, 1539</td><td>property 1</td></tr>
+      <tr><td><code>S1_honest_agent</code></td><td class="v">verified, 6557</td><td>an honest agent's key comes only from its own logged request</td></tr>
+      <tr><td><code>T_one_guardian_not_enough</code></td><td class="v">verified, 6136</td><td>property 2</td></tr>
+      <tr><td><code>T_two_guardians_suffice</code></td><td class="v">trace, 4</td><td>expected: two compromised guardians break it</td></tr>
+      <tr><td><code>F_fix_no_compromise</code></td><td class="v">verified, 182</td><td>attack 1 closed</td></tr>
+      <tr><td><code>F_fix_all_witnesses</code></td><td class="v">verified, 995</td><td>property 3 with one bad witness and one bad guardian</td></tr>
+      <tr><td><code>F_fix_quorum_honest_witnesses</code></td><td class="v">verified, 5594</td><td>2 of 3 witnesses is enough if all are honest</td></tr>
+      <tr><td><code>F_fix_quorum</code></td><td class="v">attack, 27</td><td>attack 2: 2 of 3 with one bad witness</td></tr>
+      <tr><td><code>F_fix_one_witness</code></td><td class="v">attack, 24</td><td>one witness is never enough</td></tr>
+      <tr><td><code>F_fix_boundary_prior_share</code></td><td class="v">trace, 31</td><td>expected boundary: share taken before the forget</td></tr>
+      <tr><td><code>cosig_auth</code>, <code>wsaw_in_trust_set</code>, <code>gserve_in_trust_set</code></td><td class="v">verified</td><td>helper lemmas</td></tr>
+      <tr><td colspan="3"><i>First threshold model, no witness fork</i></td></tr>
+      <tr><td><code>F_forget</code></td><td class="v">attack, 13</td><td>attack 1: original forget rule</td></tr>
+      <tr><td><code>F_forget_all_three</code>, <code>F_forget_no_prior_release</code></td><td class="v">verified</td><td>what the original rule did guarantee</td></tr>
+      <tr><td colspan="3"><i>Single-gate model</i></td></tr>
+      <tr><td><code>S1_no_read_without_trace</code>, <code>S1_honest_agent</code>, <code>F_forget</code></td><td class="v">verified</td><td>one gate, no threshold</td></tr>
+      <tr><td><code>S1_agent_bound</code></td><td class="v">attack, 13</td><td>expected: an agent can forward a key it was given</td></tr>
+    </tbody>
+  </table>
+</div>
+<section class="col">
   <p>Two things are deliberately not claimed. The purpose in a request is signed and visible to the owner, but it is the agent's statement and does not prove how the data was used. And a forget receipt shows that guardians following the protocol destroyed their key material; it cannot show that no copy of the key or the text exists elsewhere, for example with an agent that already read the record.</p>
 </section>
 
@@ -176,7 +205,8 @@
     <li>Record titles are visible to the agent when it lists records; pseudonyms are planned.</li>
     <li>Key wrapping to the agent uses X25519; a hybrid with ML-KEM-768 is planned. The Shamir, HMAC and AES layers are not affected by quantum attacks.</li>
     <li>A forget protects against a compromised witness only once every witness has cosigned it; until then the owner sees it as pending.</li>
-    <li>The forget proof is for a model with exactly 3 witnesses and 3 guardians and an abstracted log.</li>
+    <li>The forget proof is for a model with exactly 3 witnesses and 3 guardians and an abstracted log (Merkle proofs are not modelled); other sizes rely on the quorum rule, not on a proof.</li>
+    <li>An agent can pass a released key to someone else. The log names the agent that asked; it cannot follow the key further.</li>
     <li>The implementation has not been audited.</li>
   </ul>
 </section>

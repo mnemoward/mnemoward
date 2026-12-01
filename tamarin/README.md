@@ -2,7 +2,7 @@
 
 Symbolic models of the Mnemoward read and forget protocols, checked with Tamarin 1.12.0 and Maude 3.5.1. File names keep the earlier working name (readmark).
 
-Run: `./run.sh [seconds]` (default limit 600 s per file; the two main models finish in about 62 s and 1 s).
+Run: `./run.sh [seconds]` (default limit 600 s per file or per lemma). The two base models are proved whole (about 62 s and 1 s); the fixed model is proved one lemma per run into `out/`.
 
 ## Files
 
