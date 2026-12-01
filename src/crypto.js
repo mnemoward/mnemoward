@@ -73,13 +73,29 @@ function aeadOpen(key, box, aad = '') {
 }
 
 // Encrypt bytes to an X25519 public key.
-function sealTo(recipientPub, plaintext, info) {
+function sealTo(recipientPub, plaintext, info) { return sealToOpenable(recipientPub, plaintext, info).box; }
+
+// Same, and also return the ephemeral secret `esk`. Whoever gets esk can open
+// this one box (and only it), so a party that already knows the plaintext can
+// check that the box really holds it for recipientPub (see openWithEphemeral).
+function sealToOpenable(recipientPub, plaintext, info) {
   const eph = crypto.generateKeyPairSync('x25519');
   const peer = crypto.createPublicKey({ key: { kty: 'OKP', crv: 'X25519', x: recipientPub }, format: 'jwk' });
   const shared = crypto.diffieHellman({ privateKey: eph.privateKey, publicKey: peer });
   const ephPub = eph.publicKey.export({ format: 'jwk' }).x;
   const key = Buffer.from(crypto.hkdfSync('sha256', shared, Buffer.from(ephPub), Buffer.from(info), 32));
-  return { epk: ephPub, ...aeadSeal(key, plaintext, info) };
+  return { box: { epk: ephPub, ...aeadSeal(key, plaintext, info) }, esk: eph.privateKey.export({ format: 'jwk' }).d };
+}
+
+// Open a box sealed to recipientPub using the sender's ephemeral secret.
+// Throws unless esk matches box.epk and the box decrypts under recipientPub.
+function openWithEphemeral(esk, recipientPub, box, info) {
+  const priv = crypto.createPrivateKey({ key: { kty: 'OKP', crv: 'X25519', d: esk, x: box.epk }, format: 'jwk' });
+  if (crypto.createPublicKey(priv).export({ format: 'jwk' }).x !== box.epk) throw new Error('ephemeral key does not match the box');
+  const peer = crypto.createPublicKey({ key: { kty: 'OKP', crv: 'X25519', x: recipientPub }, format: 'jwk' });
+  const shared = crypto.diffieHellman({ privateKey: priv, publicKey: peer });
+  const key = Buffer.from(crypto.hkdfSync('sha256', shared, Buffer.from(box.epk), Buffer.from(info), 32));
+  return aeadOpen(key, box, info);
 }
 
 function openSealed(priv, box, info) {
@@ -91,4 +107,4 @@ function openSealed(priv, box, info) {
 
 const hkdf = (secret, info) => Buffer.from(crypto.hkdfSync('sha256', secret, Buffer.alloc(0), Buffer.from(info), 32));
 
-module.exports = { SIG, b64, unb64, canon, signer, signerFromJSON, verifySig, encKeypair, aeadSeal, aeadOpen, sealTo, openSealed, hkdf };
+module.exports = { SIG, b64, unb64, canon, signer, signerFromJSON, verifySig, encKeypair, aeadSeal, aeadOpen, sealTo, sealToOpenable, openWithEphemeral, openSealed, hkdf };

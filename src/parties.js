@@ -489,7 +489,7 @@ class Gate {
   }
 
   // Release record keys only if the read request is provably in a witnessed log.
-  release({ request, reqSig, index, entry, checkpoint, inclusion }) {
+  release({ request, reqSig, index, entry, checkpoint, inclusion, ao }) {
     const now = this.clock();
     const deny = (why) => ({ ok: false, why });
     if (!this.online) return deny(this.name + ' offline');
@@ -539,6 +539,16 @@ class Gate {
     if (!g) return deny('no grant for this agent');
     if (g.revoked) return deny('grant revoked by user');
     if (now > g.expires) return deny('grant expired');
+    // 5b. v0.3.2: the audit copy must really be the request, encrypted to the
+    // owner's audit key named in the owner's grant. The agent hands over the
+    // copy's ephemeral secret `ao`; it opens only this copy, whose content
+    // (request and signature) this guardian already has, so it learns nothing new.
+    const ownerAudit = g.auditPub || this.auditPub;
+    if (!ownerAudit) return deny('grant names no owner audit key: grant this agent again');
+    if (typeof ao !== 'string') return deny('audit copy cannot be checked: agent sent no opening');
+    let copy;
+    try { copy = C.openWithEphemeral(ao, ownerAudit, e.box, INFO_AUDIT); } catch { return deny('audit copy is not encrypted to the owner'); }
+    if (!copy.equals(Buffer.from(C.canon({ request, reqSig })))) return deny('audit copy does not match the request');
     for (const id of request.ids) {
       if (this.forgotten.has(id)) return deny(`record ${id} was forgotten: key no longer exists`);
       const tags = this.catalog.get(id);
@@ -593,7 +603,7 @@ class ThresholdGate {
   // Owner commands reach every guardian. A guardian that is offline gets the
   // command later: it waits in pendingOps and is retried before the next
   // command (and by `retryPending`). Order per guardian is kept.
-  grant(agentPub, g) { return this.ownerOp({ op: 'grant', agent: agentPub, grant: g }); }
+  grant(agentPub, g) { return this.ownerOp({ op: 'grant', agent: agentPub, grant: { auditPub: this.audit.pub, ...g } }); }
   revoke(agentPub) { return this.ownerOp({ op: 'revoke', agent: agentPub }); }
   ownerOp(cmd) {
     this.retryPending();
@@ -717,16 +727,18 @@ class Agent {
     const reqSig = this.sig.sign(request);
     const inner = Buffer.from(C.canon({ request, reqSig }));
     const rc = C.b64(sha(inner));
-    const box = C.sealTo(auditPub, inner, INFO_AUDIT);
+    const { box, esk } = C.sealToOpenable(auditPub, inner, INFO_AUDIT);
     const entry = Buffer.from(C.canon({ v: 'rm0.1/entry', rc, box, bs: this.sig.sign(boxBinding(rc, box)) }));
     const index = log.submit(entry);
-    const partial = { request, reqSig, index, entry: entry.toString() };
+    // `ao` opens the audit copy for the guardians only; finish() drops it.
+    const partial = { request, reqSig, index, entry: entry.toString(), ao: esk };
     if (mode === 'fast') partial.mode = 'fast';
     return attachCheckpoint(partial, log, witnesses);
   }
   finish({ receipt, ids, gate, store }) {
     if (receipt.pending) return { ok: false, pending: true, why: 'waiting for the next checkpoint', readyAt: receipt.readyAt, receipt };
     const res = gate.release(receipt);
+    receipt = publicReceipt(receipt);
     if (!res.ok) return { ok: false, why: res.why, receipt };
     const data = {};
     for (const id of ids) {
@@ -759,6 +771,9 @@ const witnessReceipt = (receipt, log, witnesses) => {
   const { mode, checkpoint, inclusion, ...rest } = receipt;
   return attachCheckpoint(rest, log, witnesses);
 };
+
+// The receipt to keep or show: without `ao`, which would open the audit copy.
+const publicReceipt = ({ ao, ...rest }) => rest;
 
 // Anyone (regulator, counterparty) can check a receipt with public keys only.
 function verifyReceipt(receipt, trust, now) {
@@ -904,4 +919,4 @@ class Auditor {
 }
 
 module.exports = { Log, Witness, Store, Gate, ThresholdGate, Agent, Auditor, verifyCheckpoint, verifyC2SPCheckpoint,
-  verifyReceipt, verifyForgetReceipt, completeReceipt, witnessReceipt, cosigners, quorums, quorumError, INFO_FORGET };
+  verifyReceipt, verifyForgetReceipt, completeReceipt, publicReceipt, witnessReceipt, cosigners, quorums, quorumError, INFO_FORGET };

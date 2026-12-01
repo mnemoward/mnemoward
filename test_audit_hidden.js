@@ -78,16 +78,40 @@ rc = logEntry(doc, ['bp'], 'copy swapped after signing', (e) => {
 res = tg.release(rc);
 ok('copy replaced after the agent signed is refused', !res.ok && /not signed by the agent/.test(res.why), res.why);
 tick();
-rc = logEntry(doc, ['bp'], 'garbage copy, honestly signed', (e) => {
-  const box = C.sealTo(C.encKeypair().pub, Buffer.from('junk'), 'readmark/v0.1/audit');
-  return { ...e, box, bs: doc.sig.sign(bindingOf(e.rc, box)) };
-});
+// v0.3.2: guardians check the copy with its ephemeral secret (ao).
+const A = 'readmark/v0.1/audit';
+const withCopy = (purpose, makeBox) => {
+  let ao = null;
+  const r = logEntry(doc, ['bp'], purpose, (e, request, reqSig) => {
+    const o = makeBox(Buffer.from(C.canon({ request, reqSig })));
+    ao = o.esk;
+    return { ...e, box: o.box, bs: doc.sig.sign(bindingOf(e.rc, o.box)) };
+  });
+  return { ...r, ao };
+};
+rc = withCopy('garbage copy, honestly signed', () => C.sealToOpenable(C.encKeypair().pub, Buffer.from('junk'), A));
+res = tg.release({ ...rc, ao: undefined });
+ok('a signed copy without its opening is refused', !res.ok && /agent sent no opening/.test(res.why), res.why);
+tick();
+rc = withCopy('copy to another key', (inner) => C.sealToOpenable(C.encKeypair().pub, inner, A));
 res = tg.release(rc);
-ok('a signed copy guardians cannot check is released (they cannot read it)', res.ok, res.why);
+ok('a copy encrypted to someone else is refused', !res.ok && /not encrypted to the owner/.test(res.why), res.why);
+tick();
+rc = withCopy('copy to the owner, wrong content', () => C.sealToOpenable(tg.auditPub, Buffer.from('junk'), A));
+res = tg.release(rc);
+ok('a copy to the owner with other content is refused', !res.ok && /does not match the request/.test(res.why), res.why);
+tick();
+rc = withCopy('honest copy, wrong opening', (inner) => C.sealToOpenable(tg.auditPub, inner, A));
+res = tg.release({ ...rc, ao: C.sealToOpenable(tg.auditPub, Buffer.from('x'), A).esk });
+ok('an opening that belongs to another box is refused', !res.ok && /not encrypted to the owner/.test(res.why), res.why);
+tick();
+rc = withCopy('honest copy', (inner) => C.sealToOpenable(tg.auditPub, inner, A));
+res = tg.release(rc);
+ok('an honest copy with its opening is released', res.ok, res.why);
 const aud = new Auditor({ auditPriv: tg.audit.priv, trust, witnesses: ws, agents: { [doc.pub]: 'doctor' }, forgetters: guardians.map((g) => g.pub) });
 const s = aud.sync(log);
 ok('owner auditor syncs', s.ok, JSON.stringify(s));
-ok('owner auditor names the agent behind the unreadable copy', aud.warnings.some((w) => /doctor logged an audit copy you cannot read/.test(w)), aud.warnings.join(' | '));
+ok('owner auditor still names the agent behind a refused unreadable copy', aud.warnings.some((w) => /doctor logged an audit copy you cannot read/.test(w)), aud.warnings.join(' | '));
 ok('readable reads still show purpose', aud.reads.some((x) => x.kind === 'read' && x.purpose === 'trend before visit'));
 
 console.log('\n== forget sync without the audit key ==');

@@ -195,7 +195,8 @@ function revoke(ctx, name) {
 
 function saveReceipt(kind, name, obj) {
   const f = path.join(DIR, 'receipts', `${kind}-${name}.json`);
-  atomicWrite(f, JSON.stringify(obj, null, 2));
+  const { ao, ...pub } = obj; // never store the audit-copy opening with a receipt
+  atomicWrite(f, JSON.stringify(pub, null, 2));
   return f;
 }
 
