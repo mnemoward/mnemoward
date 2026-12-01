@@ -15,7 +15,7 @@
 
 <header class="masthead">
   <div class="col">
-    <p class="kicker">Protocol draft · v0.3</p>
+    <p class="kicker">Protocol draft · v0.3.1</p>
     <p class="motto">No AI read without a cryptographic trace.</p>
     <p class="motto-sub">An open protocol for AI access to personal data.</p>
     <h1>Mnemoward: witnessed reads and verifiable key destruction for personal data</h1>
@@ -23,7 +23,7 @@
   </div>
   <div class="byline">
     <div><span>Author</span>Alexander Smekhov</div>
-    <div><span>Version</span>0.3, draft, not audited</div>
+    <div><span>Version</span>0.3.1, draft, not audited</div>
     <div><span>Published</span>1 December 2026</div>
     <div><span>Resources</span><a href="spec.html">Spec</a> · <a href="https://github.com/mnemoward/mnemoward">Code</a> · <a href="/log/dev/checkpoint">Log</a></div>
   </div>
@@ -96,7 +96,7 @@
 <section class="col">
   <h2 id="protocol"><span class="num">2</span>Protocol</h2>
   <h3>2.1 Read</h3>
-  <p>An agent signs a request naming itself, the records and a purpose. The request is appended to the log as a hash plus a copy encrypted to the owner, so the public log reveals that a request happened, not its content. Witnesses cosign a checkpoint only if it extends the history they have already seen, in the C2SP formats used by the Go checksum database and the Witness Network <a class="cite" href="#ref-2">[2]</a>. Each guardian checks, in a fixed order, the agent's signature, freshness, the witness quorum, the inclusion proof, that the logged copy is readable by the owner, its own view of the log, and only then the owner's grant (Figure 2).</p>
+  <p>An agent signs a request naming itself, the records and a purpose. The request is appended to the log as a hash plus a copy encrypted to the owner, so the public log reveals that a request happened, not its content. Witnesses cosign a checkpoint only if it extends the history they have already seen, in the C2SP formats used by the Go checksum database and the Witness Network <a class="cite" href="#ref-2">[2]</a>. Each guardian checks, in a fixed order, the agent's signature, freshness, the witness quorum, the inclusion proof, that the agent signed the copy it encrypted to the owner (guardians cannot read that copy), its own view of the log, and only then the owner's grant (Figure 2).</p>
 
   <h3>2.2 Forget</h3>
   <p>Record keys are derived from a GGM tree <a class="cite" href="#ref-4">[4]</a>: a node seed <i>s</i> has children HMAC(<i>s</i>, "L") and HMAC(<i>s</i>, "R"), and leaf <i>i</i> yields the key of record <i>i</i>. A guardian does not store the root. It stores a frontier: the smallest set of nodes whose subtrees cover every live leaf. To forget a leaf it deletes the covering node and keeps only the siblings along the path (Figure 3). No stored seed can then derive the forgotten leaf without inverting HMAC, while every other leaf derives exactly the key it had before. The guardian signs a statement with the frontier's shape before and after and logs it.</p>
@@ -201,7 +201,7 @@
     <li>Copies cannot be recalled. An agent that read a record may keep it; the log attributes the read, it does not undo it.</li>
     <li>The stated purpose is not evidence of use.</li>
     <li>The development log is cosigned by local test witnesses until it joins the Witness Network, so witness independence is not yet real.</li>
-    <li>The three guardians run on three machines (the owner's laptop and two cloud servers), but all belong to one person and two share a cloud provider: this protects against compromise of one machine, not against collusion. A guardian held by an independent party is the next step. Guardians also hold the owner's audit key, so they can read the owner's access history, never a record.</li>
+    <li>The three guardians run on three machines (the owner's laptop and two cloud servers), but all belong to one person and two share a cloud provider: this protects against compromise of one machine, not against collusion. A guardian held by an independent party is the next step. Since v0.3.1 guardians do not hold the owner's audit key: each sees only the requests it serves. An agent can log an audit copy the owner cannot read; the owner's auditor then names that agent and warns.</li>
     <li>Record titles are visible to the agent when it lists records; pseudonyms are planned.</li>
     <li>Key wrapping to the agent uses X25519; a hybrid with ML-KEM-768 is planned. The Shamir, HMAC and AES layers are not affected by quantum attacks.</li>
     <li>A forget protects against a compromised witness only once every witness has cosigned it; until then the owner sees it as pending.</li>

@@ -100,3 +100,7 @@ Fix in code (v0.3): before any release a guardian scans the log and applies ever
 - Timing: "the owner will see" does not mean "in time".
 - Real field arithmetic, the GGM tree and HMAC are idealised.
 - Post-quantum primitives: in a symbolic model signatures and encryption are ideal anyway.
+
+## v0.3.1 note: guardians without the owner's audit key
+
+v0.3.1 removes the owner's audit key from guardians: a guardian checks the agent's signature binding the audit copy to `rc` instead of opening the copy, and forget statements are logged in the clear. Neither change touches a modelled step. The models never included the owner-readable box (a guardian releases on a valid witnessed request, see the abstractions in `readmark_threshold_fix.spthy`), and they already treat forget statements as signed messages that peer guardians can read. The results in the table above therefore carry over unchanged; no lemma was re-run for this change.

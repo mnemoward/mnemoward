@@ -42,11 +42,10 @@ function save(svc, logCfg) { atomicWrite(STATE, JSON.stringify({ svc, log: logCf
 function init(setupFile) {
   if (fs.existsSync(STATE)) throw new Error('state already exists at ' + STATE);
   const s = JSON.parse(fs.readFileSync(setupFile, 'utf8'));
-  const C = require('../src/crypto');
   const logCfg = { url: s.log.url, vkey: s.log.vkey };
   const log = makeLog(logCfg);
   log.fetchCheckpoint(); // fail early: log unreachable or signed by another key
-  const svc = GuardianService.create({ index: s.index, ownerPub: s.ownerPub, audit: C.encKeypair(s.audit), trust: s.trust, log, clock, readMode: s.readMode || 'strict' });
+  const svc = GuardianService.create({ index: s.index, ownerPub: s.ownerPub, trust: s.trust, log, clock, readMode: s.readMode || 'strict' });
   save(svc, logCfg);
   return svc.status();
 }
@@ -55,6 +54,7 @@ function serve() {
   const host = process.env.HOST || '127.0.0.1';
   const port = Number(process.env.PORT || 7801);
   let { svc, logCfg } = load();
+  save(svc, logCfg); // rewrite state in the current format (drops an old audit key)
   const server = http.createServer((req, res) => {
     const chunks = []; let size = 0;
     req.on('data', (c) => { size += c.length; if (size > 4 << 20) req.destroy(); else chunks.push(c); });

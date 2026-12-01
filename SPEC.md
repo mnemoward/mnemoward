@@ -55,19 +55,21 @@ reqSig      = Sign(agent_key, canon(ReadRequest))
 inner       = canon({request, reqSig})
 Entry       = {v: "rm0.1/entry",
                rc:  SHA-256(inner),                                  // public commitment
-               box: Seal(owner_audit_pub, inner, "readmark/v0.1/audit")}  // owner only
+               box: Seal(owner_audit_pub, inner, "readmark/v0.1/audit"),  // owner only
+               bs:  Sign(agent_key, canon({v: "mnemoward/audit-copy", rc, h: SHA-256(canon(box))}))}
 ```
 
-`Seal` is X25519 ephemeral-static, HKDF-SHA256 (salt = ephemeral public key, info as given), AES-256-GCM. Witnesses and third parties see only hashes and ciphertext.
+`Seal` is X25519 ephemeral-static, HKDF-SHA256 (salt = ephemeral public key, info as given), AES-256-GCM. Witnesses, guardians and third parties see only hashes and ciphertext. `bs` (since v0.3.1) is the agent's signature binding the audit copy to the request; guardians check it instead of opening `box`.
 
 ### 4.4 Forget statement and entry
 
 ```
-ForgetStatement = {v: "rm0.2/forget", gate, name, id, leaf, reason, ts,
+ForgetStatement = {v: "rm0.3/forget", gate, name, id, leaf, ts,
                    before, after, frontier}
+Entry           = {v: "rm0.3/forget", statement, sig}            // public
 ```
 
-`before` and `after` are hashes of the sorted node identifiers of the guardian's key-tree frontier (never the seeds); `frontier` is its size. The guardian signs the statement and logs `{v: "rm0.2/forget", rc, box}` with info `readmark/v0.2/forget`.
+`before` and `after` are hashes of the sorted node identifiers of the guardian's key-tree frontier (never the seeds); `frontier` is its size. Since v0.3.1 the signed statement is logged in the clear so that peer guardians can apply it without the owner's audit key. It contains no reason text; `id` is an opaque record identifier. Version 0.3.0 logged `{v: "rm0.2/forget", rc, box}` sealed to the owner with info `readmark/v0.2/forget`; readers still accept it when they hold the owner key.
 
 ### 4.5 Checkpoint (C2SP)
 
@@ -99,7 +101,7 @@ A verifier checks: the signature on the request or statement; that `entry.rc` co
 1. The agent builds and signs a ReadRequest, builds the Entry and submits it to the log.
 2. The log appends it; witnesses cosign the next checkpoint only if it is consistent with what they saw before. On conflict they keep both signed checkpoints as evidence.
 3. The agent obtains the checkpoint and inclusion proof and sends the receipt to each guardian.
-4. Each guardian checks, in this fixed order: agent signature, timestamp freshness, nonce uniqueness; checkpoint signature and witness quorum; inclusion; that `rc` matches; that `box` decrypts under the owner audit key and equals the request; consistency with its previous view of the log; it applies peer forgets from the log (section 7); only then policy: grant, revocation, expiry, scopes, quota, and whether the record was forgotten.
+4. Each guardian checks, in this fixed order: agent signature, timestamp freshness, nonce uniqueness; checkpoint signature and witness quorum; inclusion; that `rc` matches; that the entry carries an audit copy `box` and that `bs` is the requesting agent's valid signature over `rc` and the hash of `box` (guardians hold no owner audit key and cannot open `box`); consistency with its previous view of the log; it applies peer forgets from the log (section 7); only then policy: grant, revocation, expiry, scopes, quota, and whether the record was forgotten.
 5. If all pass, guardian i decrypts its share and seals it to the agent: `Seal(enc_pub, share_i, "readmark/v0.1/wrap:" + id + ":" + i)`.
 6. The agent combines t shares into DK and decrypts the record.
 
@@ -179,6 +181,10 @@ In the single-Gate model, "the reading agent is in the log" is false because an 
 
 ## 8. Owner audit
 
+What guardians can and cannot see (v0.3.1). A guardian sees the requests it is asked to serve, because it enforces the grant: agent, record IDs, purpose, time. It does not hold the owner's audit key, so it cannot read the log's audit copies: not the requests served by other guardians, not refused attempts it never received, not the owner's own feed. Up to v0.3.0 every guardian held that key.
+
+What changed in the guarantee. Before v0.3.1 a guardian refused an entry whose audit copy did not decrypt to the request, so a release implied a copy readable by the owner. Now a guardian can only check that the agent signed the copy and bound it to `rc`. An agent can log a copy the owner cannot read and still get keys. S1 holds unchanged: the signed request is committed by `rc` in a witnessed log, and the entry is attributable to the agent through `bs`. What weakens is "the owner reads every request from the log alone": for an unreadable copy the auditor shows the agent and the log position, and raises a warning ("logged an audit copy you cannot read: revoke this agent"), backed by the agent's signature. The request contents of that entry are then known to the guardians that served it, not to the owner. Verifiable encryption of the copy would close this gap and is on the roadmap.
+
 The auditor fetches the latest checkpoint from witnesses, not from the log, requests a consistency proof from its previous view, fetches new entries with inclusion proofs, decrypts the `box` of entries addressed to it and counts the others. It shows a feed: who, which record, purpose, time, outcome, forgets. It raises an alarm when witnesses see different roots for the same size, when the log cannot serve a cosigned entry, or when history is rewritten; it raises a warning when anyone requests a forgotten record. Two log-signed checkpoints with the same size and different roots are a transferable proof of equivocation.
 
 ## 9. MCP binding
@@ -207,6 +213,8 @@ Next: v0.3.1 VRF pseudonyms for record IDs (RFC 9381), hybrid X25519 + ML-KEM-76
 ## 12. Security considerations
 
 - Titles returned by `vault_list` can leak content; use neutral titles until pseudonyms land.
-- Guardians can run as separate servers (`guardian/server.js`). The development deployment runs guardian 1 on the owner's laptop, guardian 2 on the log's server and guardian 3 on a second cloud server. All three still belong to one person and two of them to one cloud provider, so this protects against theft or compromise of one machine, not against collusion. The next step is a guardian run by an independent party. Each guardian also holds the owner's audit key, so a guardian can read the owner's own access history (who read what and why), though never a record.
+- Guardians can run as separate servers (`guardian/server.js`). The development deployment runs guardian 1 on the owner's laptop, guardian 2 on the log's server and guardian 3 on a second cloud server. All three still belong to one person and two of them to one cloud provider, so this protects against theft or compromise of one machine, not against collusion. The next step is a guardian run by an independent party. Since v0.3.1 guardians do not hold the owner's audit key; each still sees the requests it serves (section 8). The development vault rotated its audit key when this changed; entries logged before that are readable to anyone who kept the old guardian state.
+- Forget statements are public: anyone can see that guardian G destroyed the key of opaque record ID X at time T, and link the guardians of one owner.
+- Owner commands (grant, revoke) to a guardian that is offline wait on the owner's device and are delivered in order by the next command or by `retry`. Until then that guardian enforces the old grant; with t = 2, a revoke delivered to two guardians already stops reads.
 - Until the log is on the Witness Network, its checkpoints are cosigned by local test witnesses and independence is not yet real.
 - The read outcome shown in the feed comes from guardian notes; signed outcomes in the log are planned.

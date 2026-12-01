@@ -25,19 +25,22 @@ class GuardianService {
     this.stmts = new Map(stmts);     // record id -> signed forget statement (kept for the owner)
     gate.noLogWrites = true;         // the owner's device logs this guardian's statements
   }
-  static create({ index, ownerPub, audit, trust, log, clock, readMode = 'strict' }) {
+  // A guardian never holds the owner's audit key (v0.3.1): it cannot read the
+  // owner's access history in the log, only the requests it is asked to serve.
+  static create({ index, ownerPub, trust, log, clock, readMode = 'strict' }) {
     const store = new Store();
-    const gate = new Gate({ clock, store, log, trust, audit, mode: 'share', index, name: 'guardian' + index, readMode });
+    const gate = new Gate({ clock, store, log, trust, mode: 'share', index, name: 'guardian' + index, readMode });
     return new GuardianService({ gate, store, enc: C.encKeypair(), ownerPub, clock });
   }
   toJSON() {
-    return { v: 'mnemoward/guardian-0.1', gate: this.gate, store: this.store, enc: this.enc, ownerPub: this.ownerPub,
-      audit: this.gate.audit, trust: this.gate.trust, nonces: [...this.nonces], stmts: [...this.stmts] };
+    return { v: 'mnemoward/guardian-0.2', gate: this.gate, store: this.store, enc: this.enc, ownerPub: this.ownerPub,
+      trust: this.gate.trust, nonces: [...this.nonces], stmts: [...this.stmts] };
   }
   static fromJSON(j, { log, clock }) {
     const store = Store.fromJSON(j.store);
-    const audit = C.encKeypair(j.audit);
-    const gate = Gate.fromJSON(j.gate, { clock, store, log, trust: j.trust, audit });
+    // State from v0.3.0 carried the owner's audit key: it is dropped here and
+    // never written back (the next save omits it).
+    const gate = Gate.fromJSON(j.gate, { clock, store, log, trust: j.trust });
     return new GuardianService({ gate, store, enc: C.encKeypair(j.enc), ownerPub: j.ownerPub, clock, nonces: j.nonces, stmts: j.stmts });
   }
 
@@ -155,8 +158,9 @@ class RemoteGuardian {
   setPeers(peers) { return this.admin('setPeers', { peers }); }
   release(receipt) { return this.call('POST', '/release', { receipt }); }
   // The guardian punctures and signs; the owner's device logs the statement.
-  forget(id, witnesses, reason = '') {
-    const r = this.admin('forget', { id, reason });
+  // The owner's reason for a forget stays on the owner's device.
+  forget(id, witnesses) {
+    const r = this.admin('forget', { id });
     if (!r.ok) return r;
     const index = this.log.submit(Buffer.from(r.entry));
     return { ok: true, receipt: completeReceipt({ statement: r.statement, sig: r.sig, index, entry: r.entry }, this.log, witnesses) };

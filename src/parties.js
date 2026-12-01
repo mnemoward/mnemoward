@@ -338,6 +338,19 @@ class Store {
   static fromJSON(j) { const st = new Store(); st.blobs = new Map(j.blobs); return st; }
 }
 
+// The agent signs this to bind the owner's audit copy to the logged request.
+const boxBinding = (rc, box) => ({ v: 'mnemoward/audit-copy', rc, h: C.b64(sha(Buffer.from(C.canon(box)))) });
+
+// A forget entry, in either format: v0.3.1 public { statement, sig }, or the
+// older one sealed to the owner's audit key (readable only with that key).
+function forgetOf(e, auditPriv) {
+  if (e.v === 'rm0.3/forget' && e.statement && e.sig) return { statement: e.statement, sig: e.sig };
+  if (e.v === 'rm0.2/forget' && auditPriv) {
+    try { return JSON.parse(C.openSealed(auditPriv, e.box, INFO_FORGET).toString()); } catch { return null; }
+  }
+  return null;
+}
+
 // ---------- Gate (the user's key holder: phone, TEE, or t-of-n in v0.2) ----------
 class Gate {
   // mode 'single': this Gate holds whole record keys (v0.1/v0.2).
@@ -360,14 +373,18 @@ class Gate {
     this.nextLeaf = 0;
     this.forgotten = new Set();
     this.sig = C.signer();            // gate signs forget statements
-    this.audit = audit || C.encKeypair(); // user's audit key: only the user can read log entries
+    // The owner's audit key. A single-mode Gate is the owner's own device and
+    // holds it. Guardians (share mode) do not since v0.3.1: they check that the
+    // audit copy is signed by the agent and bound to the request, but cannot
+    // read it, so they never see the owner's access history.
+    this.audit = audit || (mode === 'single' ? C.encKeypair() : null);
     this.catalog = new Map();         // record id -> tags
     this.grants = new Map();          // agent pub -> grant
     this.nonces = new Set();
     this.view = null;                 // gate's own last verified head
     this.unlogged = new Map();        // id -> forget statement not yet in the log (guardian servers)
   }
-  get auditPub() { return this.audit.pub; }
+  get auditPub() { return this.audit ? this.audit.pub : null; }
   get pub() { return this.sig.pub; }
   recordKey(id) {
     const leaf = this.leafOf.get(id);
@@ -425,9 +442,8 @@ class Gate {
       if (!bytes || !verifyInclusion(i, head.size, leafHash(Buffer.from(bytes)), proof, C.unb64(head.root)))
         return `log hides entry #${i}`;
       let e; try { e = JSON.parse(Buffer.from(bytes).toString()); } catch { continue; }
-      if (e.v !== 'rm0.2/forget') continue;
-      let st;
-      try { st = JSON.parse(C.openSealed(this.audit.priv, e.box, INFO_FORGET).toString()); } catch { continue; }
+      const st = forgetOf(e, this.audit && this.audit.priv);
+      if (!st) continue;
       if (!this.peers.includes(st.statement.gate) || !C.verifySig(st.statement.gate, st.statement, st.sig)) continue;
       const id = st.statement.id;
       if (this.leafOf.has(id) && !this.forgotten.has(id)) {
@@ -461,11 +477,14 @@ class Gate {
     this.keys.puncture(leaf);
     this.forgotten.add(id);
     this.store.delete(this.mode === 'single' ? id : this.shareRef(id));
-    const statement = { v: 'rm0.2/forget', gate: this.pub, name: this.name, id, leaf, reason, ts: this.clock(),
+    // v0.3.1: the statement is public so that peer guardians can apply it
+    // without the owner's audit key. It names only the record id (an opaque
+    // hash), the leaf and tree shapes; the owner's reason stays on the device.
+    void reason;
+    const statement = { v: 'rm0.3/forget', gate: this.pub, name: this.name, id, leaf, ts: this.clock(),
       before, after: this.keys.shape(), frontier: this.keys.size };
     const sig = this.sig.sign(statement);
-    const inner = Buffer.from(C.canon({ statement, sig }));
-    const entry = Buffer.from(C.canon({ v: 'rm0.2/forget', rc: C.b64(sha(inner)), box: C.sealTo(this.auditPub, inner, INFO_FORGET) }));
+    const entry = Buffer.from(C.canon({ v: 'rm0.3/forget', statement, sig }));
     return { ok: true, statement, sig, entry: entry.toString() };
   }
 
@@ -486,15 +505,15 @@ class Gate {
     const { body } = checkpoint;
     if (!verifyInclusion(index, body.size, leafHash(entryBytes), inclusion.map(C.unb64), C.unb64(body.root)))
       return deny('request is not in the log (bad inclusion proof)');
-    // 3. the logged entry is exactly this request and is readable by the user
+    // 3. the logged entry is exactly this request, and its audit copy (sealed
+    // to the owner, unreadable here) is signed by the requesting agent. If the
+    // copy is garbage, the owner's auditor proves which agent logged it.
     let e;
     try { e = JSON.parse(entryBytes.toString()); } catch { return deny('malformed entry'); }
     const rc = C.b64(sha(Buffer.from(C.canon({ request, reqSig }))));
     if (e.rc !== rc) return deny('logged entry commits to a different request');
-    try {
-      const inner = C.openSealed(this.audit.priv, e.box, INFO_AUDIT).toString();
-      if (inner !== C.canon({ request, reqSig })) return deny('audit copy does not match request');
-    } catch { return deny('audit copy is not readable by the user'); }
+    if (!e.box || typeof e.box.epk !== 'string' || typeof e.box.ct !== 'string') return deny('entry has no audit copy for the owner');
+    if (!e.bs || !C.verifySig(request.agent, boxBinding(rc, e.box), e.bs)) return deny('audit copy is not signed by the agent');
     // 3b. v0.3 fix (Tamarin attack F): before releasing anything, apply every
     // forget that peers logged up to this witnessed checkpoint. Otherwise a
     // guardian that was offline during Forget hands out a share that completes
@@ -550,7 +569,8 @@ class ThresholdGate {
     this.audit = audit || C.encKeypair();
     this.owner = owner || C.signer();  // signs owner commands to remote guardians
     this.guardians = guardians || Array.from({ length: n }, (_, i) =>
-      new Gate({ clock, store, log, trust, audit: this.audit, mode: 'share', index: i + 1, name: 'guardian' + (i + 1), readMode: mode }));
+      new Gate({ clock, store, log, trust, mode: 'share', index: i + 1, name: 'guardian' + (i + 1), readMode: mode }));
+    this.pendingOps = [];
     this.n = this.guardians.length;
     if (!guardians) for (const g of this.guardians) g.peers = this.guardians.filter((x) => x !== g).map((x) => x.pub);
   }
@@ -570,17 +590,48 @@ class ThresholdGate {
     }
     dk.fill(0); // the owner's device keeps nothing
   }
-  grant(agentPub, g) { for (const x of this.guardians) x.grant(agentPub, g); }
-  revoke(agentPub) { for (const x of this.guardians) x.revoke(agentPub); }
-  toJSON() { return { t: this.t, n: this.n, audit: this.audit, owner: this.owner, guardians: this.guardians }; }
+  // Owner commands reach every guardian. A guardian that is offline gets the
+  // command later: it waits in pendingOps and is retried before the next
+  // command (and by `retryPending`). Order per guardian is kept.
+  grant(agentPub, g) { return this.ownerOp({ op: 'grant', agent: agentPub, grant: g }); }
+  revoke(agentPub) { return this.ownerOp({ op: 'revoke', agent: agentPub }); }
+  ownerOp(cmd) {
+    this.retryPending();
+    const applied = [], pending = [];
+    for (const x of this.guardians) {
+      if (this.pendingOps.some((p) => p.guardian === x.index)) { this.pendingOps.push({ ...cmd, guardian: x.index }); pending.push(x.name); continue; }
+      try { this.applyOp(x, cmd); applied.push(x.name); }
+      catch (err) { this.pendingOps.push({ ...cmd, guardian: x.index, why: err.message }); pending.push(x.name); }
+    }
+    return { ok: applied.length > 0, applied, pending };
+  }
+  applyOp(x, cmd) {
+    if (!x.online && !x.putShare) throw new Error(x.name + ' offline');
+    if (cmd.op === 'grant') x.grant(cmd.agent, cmd.grant); else x.revoke(cmd.agent);
+  }
+  retryPending() {
+    const keep = [], done = [];
+    for (const p of this.pendingOps) {
+      if (keep.some((k) => k.guardian === p.guardian)) { keep.push(p); continue; }
+      const x = this.guardians.find((g) => g.index === p.guardian);
+      try { this.applyOp(x, p); done.push(`${x.name}: ${p.op}`); }
+      catch (err) { keep.push({ ...p, why: err.message }); }
+    }
+    this.pendingOps = keep;
+    return { done, pending: keep.map((p) => ({ guardian: p.guardian, op: p.op, why: p.why })) };
+  }
+  toJSON() { return { t: this.t, n: this.n, audit: this.audit, auditOld: this.auditOld || [], owner: this.owner,
+    guardians: this.guardians, pendingOps: this.pendingOps || [] }; }
   static fromJSON(j, { clock, store, log, trust }) {
     const tg = Object.create(ThresholdGate.prototype);
     tg.t = j.t; tg.n = j.n; tg.store = store; tg.trust = trust; tg.forgetRule = 'all';
     tg.audit = C.encKeypair(j.audit);
+    tg.auditOld = (j.auditOld || []).map((a) => C.encKeypair(a)); // rotated keys, kept to read older entries
+    tg.pendingOps = j.pendingOps || [];
     tg.owner = j.owner ? C.signerFromJSON(j.owner) : C.signer();
     tg.guardians = j.guardians.map((gj) => (gj.kind === 'remote'
       ? require('./guardian').RemoteGuardian.fromJSON(gj, { log, owner: tg.owner, clock })
-      : Gate.fromJSON(gj, { clock, store, log, trust, audit: tg.audit })));
+      : Gate.fromJSON(gj, { clock, store, log, trust })));
     return tg;
   }
   release(receipt) {
@@ -665,7 +716,9 @@ class Agent {
       ts: this.clock(), nonce: C.b64(crypto.randomBytes(16)), log: log.pub };
     const reqSig = this.sig.sign(request);
     const inner = Buffer.from(C.canon({ request, reqSig }));
-    const entry = Buffer.from(C.canon({ v: 'rm0.1/entry', rc: C.b64(sha(inner)), box: C.sealTo(auditPub, inner, INFO_AUDIT) }));
+    const rc = C.b64(sha(inner));
+    const box = C.sealTo(auditPub, inner, INFO_AUDIT);
+    const entry = Buffer.from(C.canon({ v: 'rm0.1/entry', rc, box, bs: this.sig.sign(boxBinding(rc, box)) }));
     const index = log.submit(entry);
     const partial = { request, reqSig, index, entry: entry.toString() };
     if (mode === 'fast') partial.mode = 'fast';
@@ -725,15 +778,24 @@ function verifyForgetReceipt(receipt, trust, gatePub, now) {
   const err = verifyCheckpoint(checkpoint, { ...trust, maxAgeMs: Infinity }, now);
   if (err) return err;
   const e = JSON.parse(entry);
-  if (e.v !== 'rm0.2/forget' || e.rc !== C.b64(sha(Buffer.from(C.canon({ statement, sig }))))) return 'entry does not commit to statement';
+  const commits = e.v === 'rm0.3/forget'
+    ? C.canon(e.statement) === C.canon(statement) && e.sig === sig
+    : e.v === 'rm0.2/forget' && e.rc === C.b64(sha(Buffer.from(C.canon({ statement, sig }))));
+  if (!commits) return 'entry does not commit to statement';
   const ok = verifyInclusion(index, checkpoint.body.size, leafHash(Buffer.from(entry)), inclusion.map(C.unb64), C.unb64(checkpoint.body.root));
   return ok ? null : 'not included';
 }
 
 // ---------- Auditor (the user's monitor, e.g. on the phone) ----------
 class Auditor {
-  constructor({ auditPriv, trust, witnesses }) {
-    this.auditPriv = auditPriv; this.trust = trust; this.witnesses = witnesses;
+  // auditPriv: one key or a list (current first, then rotated ones).
+  // agents: { pub: name } of agents the owner granted; lets the auditor name
+  // the agent behind an entry whose audit copy cannot be read.
+  // forgetters: guardian keys whose public forget statements belong to this owner.
+  constructor({ auditPriv, trust, witnesses, agents = {}, forgetters = null }) {
+    this.privs = Array.isArray(auditPriv) ? auditPriv : [auditPriv];
+    this.auditPriv = this.privs[0]; this.trust = trust; this.witnesses = witnesses;
+    this.agents = agents; this.forgetters = forgetters;
     this.size = 0; this.root = null; this.reads = [];
     this.forgotten = new Set(); this.warnings = []; this.foreign = 0;
   }
@@ -764,17 +826,28 @@ class Auditor {
       // someone else and are only counted, not shown.
       let e;
       try { e = JSON.parse(Buffer.from(entry).toString()); } catch { this.foreign++; continue; }
-      if (e.v === 'rm0.2/forget') {
-        let f;
-        try { f = JSON.parse(C.openSealed(this.auditPriv, e.box, INFO_FORGET).toString()).statement; }
-        catch { this.foreign++; continue; }
+      if (e.v === 'rm0.2/forget' || e.v === 'rm0.3/forget') {
+        let st = null;
+        for (const k of this.privs) { st = forgetOf(e, k); if (st) break; }
+        if (!st || (e.v === 'rm0.3/forget' && this.forgetters && !this.forgetters.includes(st.statement.gate))) { this.foreign++; continue; }
+        const f = st.statement;
         this.forgotten.add(f.id);
         added.push({ i, kind: 'forget', who: f.name || 'gate', ids: [f.id], purpose: 'FORGET ' + (f.reason || ''), ts: f.ts });
         continue;
       }
-      let r;
-      try { r = JSON.parse(C.openSealed(this.auditPriv, e.box, INFO_AUDIT).toString()); }
-      catch { this.foreign++; continue; }
+      let r = null;
+      for (const k of this.privs) { try { r = JSON.parse(C.openSealed(k, e.box, INFO_AUDIT).toString()); break; } catch { /* next key */ } }
+      if (!r || e.rc !== C.b64(sha(Buffer.from(C.canon(r))))) {
+        // Guardians release on the agent's signature over the copy, not on
+        // its content. A copy this owner cannot read, signed by one of the
+        // owner's agents, is evidence against that agent.
+        const who = e.bs && e.box ? Object.keys(this.agents).find((pub) => C.verifySig(pub, boxBinding(e.rc, e.box), e.bs)) : null;
+        if (who) {
+          this.warnings.push(`#${i} ${this.agents[who]} logged an audit copy you cannot read: revoke this agent`);
+          added.push({ i, kind: 'unreadable', who: this.agents[who], ids: [], purpose: 'UNREADABLE AUDIT COPY', ts: null });
+        } else this.foreign++;
+        continue;
+      }
       const late = (r.request.ids || []).filter((x) => this.forgotten.has(x));
       if (late.length) this.warnings.push(`#${i} ${r.request.name} asked for forgotten ${late.join(',')}`);
       added.push({ i, kind: 'read', who: r.request.name, ids: r.request.ids, purpose: r.request.purpose, ts: r.request.ts });

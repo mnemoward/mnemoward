@@ -24,6 +24,7 @@ const help = `mnemoward owner CLI. Vault: ${V.DIR}
   confirm <id>                           finish a pending forget (guardian was offline, witnesses missing)
   guardians-connect                      after remote guardian servers ran init: learn keys, set peers
   guardians                              status of each guardian
+  retry                                  deliver grant/revoke commands that waited for an offline guardian
 Remote guardians: MNEMOWARD_LOG=<log url> MNEMOWARD_GUARDIANS=<url1>,<url2>,<url3> init`;
 
 try {
@@ -50,11 +51,13 @@ try {
       if (!args[0] || !flags.scopes) die('usage: grant <agent> --scopes a,b');
       const r = V.withVault((ctx) => V.grant(ctx, args[0], String(flags.scopes).split(','), Number(flags.max || 50), Number(flags.days || 30)));
       console.log(`access granted: ${r.agent} -> [${r.scopes}] up to ${r.maxReads} reads, ${r.days} days`);
+      if (r.pending.length) console.log(`pending on ${r.pending.join(', ')} (offline): run "retry" when it is back`);
       break;
     }
     case 'revoke': {
       const r = V.withVault((ctx) => V.revoke(ctx, args[0]));
       console.log(r.ok ? 'access revoked: ' + args[0] : 'error: ' + r.why);
+      if (r.ok && r.pending.length) console.log(`pending on ${r.pending.join(', ')} (offline): run "retry" when it is back`);
       break;
     }
     case 'feed': {
@@ -99,6 +102,13 @@ try {
       const r = V.withVault((ctx) => V.connectGuardians(ctx));
       for (const g of r) console.log(`${g.name}  ${g.url}  key ${g.pub.slice(0, 16)}...  records ${g.records}`);
       console.log('peers set on every guardian; setup files deleted');
+      break;
+    }
+    case 'retry': {
+      const r = V.withVault((ctx) => V.retryPending(ctx));
+      for (const d of r.done) console.log('delivered: ' + d);
+      for (const p of r.pending) console.log(`still pending: guardian${p.guardian} ${p.op} (${p.why || 'offline'})`);
+      if (!r.done.length && !r.pending.length) console.log('nothing pending');
       break;
     }
     case 'guardians': {

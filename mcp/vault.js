@@ -87,7 +87,7 @@ function init() {
     tg = new ThresholdGate({ clock, store, log, trust, t: 2, n: urls.length, mode, guardians, audit, owner });
     for (const g of guardians)
       atomicWrite(path.join(DIR, 'guardian-setup', `guardian${g.index}.json`), JSON.stringify({ v: 'mnemoward/guardian-setup-0.1',
-        index: g.index, url: g.url, ownerPub: owner.pub, audit, trust, readMode: mode, log: { url: log.url, vkey: log.vkey } }, null, 2));
+        index: g.index, url: g.url, ownerPub: owner.pub, trust, readMode: mode, log: { url: log.url, vkey: log.vkey } }, null, 2));
   } else tg = new ThresholdGate({ clock, store, log, trust, t: 2, n: 3, mode });
   const ctx = { log, witnesses, trust, store, tg, index: new Map(), outcomes: new Map() };
   save(ctx);
@@ -95,8 +95,8 @@ function init() {
 }
 
 // After each guardian server ran `init` with its setup file: learn its keys,
-// tell every guardian who its peers are, and delete the setup files (they hold
-// the audit key).
+// tell every guardian who its peers are, and delete the setup files.
+// Guardians never get the owner's audit key (v0.3.1).
 function connectGuardians(ctx) {
   const out = [];
   for (const g of ctx.tg.guardians) {
@@ -108,6 +108,10 @@ function connectGuardians(ctx) {
   for (const g of ctx.tg.guardians) { const r = g.setPeers(pubs); if (!r.ok) throw new Error(g.name + ': ' + r.why); }
   fs.rmSync(path.join(DIR, 'guardian-setup'), { recursive: true, force: true });
   return out;
+}
+// Deliver owner commands that waited for an offline guardian.
+function retryPending(ctx) {
+  return ctx.tg.retryPending ? ctx.tg.retryPending() : { done: [], pending: [] };
 }
 function guardianStatus(ctx) {
   return ctx.tg.guardians.map((g) => (g.status ? { name: g.name, url: g.url, ...g.status() }
@@ -179,14 +183,14 @@ function importDir(ctx, dir, tag) {
 
 function grant(ctx, name, scopes, maxReads, days) {
   const a = agent(name);
-  ctx.tg.grant(a.pub, { encPub: a.enc.pub, scopes, maxReads, expires: clock() + days * 86_400_000 });
-  return { agent: name, pub: a.pub, scopes, maxReads, days };
+  const r = ctx.tg.grant(a.pub, { encPub: a.enc.pub, scopes, maxReads, expires: clock() + days * 86_400_000 });
+  return { agent: name, pub: a.pub, scopes, maxReads, days, pending: (r && r.pending) || [] };
 }
 function revoke(ctx, name) {
   const a = agent(name, false);
   if (!a) return { ok: false, why: 'unknown agent ' + name };
-  ctx.tg.revoke(a.pub);
-  return { ok: true };
+  const r = ctx.tg.revoke(a.pub);
+  return { ok: true, pending: (r && r.pending) || [] };
 }
 
 function saveReceipt(kind, name, obj) {
@@ -265,7 +269,11 @@ function feed(ctx) {
     const top = Math.max(...pend.map((u) => u.size)) - 1;
     try { settle(ctx, { index: top, pending: true, readyAt: clock() }, 20_000); } catch { /* reported by checkFast */ }
   }
-  const aud = new Auditor({ auditPriv: ctx.tg.audit.priv, trust: ctx.trust, witnesses: ctx.witnesses });
+  const agents = {};
+  const adir = path.join(DIR, 'agents');
+  if (fs.existsSync(adir)) for (const f of fs.readdirSync(adir)) { try { const a = Agent.fromJSON(JSON.parse(fs.readFileSync(path.join(adir, f), 'utf8')), clock); agents[a.pub] = a.name; } catch { /* skip */ } }
+  const aud = new Auditor({ auditPriv: [ctx.tg.audit.priv, ...(ctx.tg.auditOld || []).map((k) => k.priv)], trust: ctx.trust,
+    witnesses: ctx.witnesses, agents, forgetters: ctx.tg.guardians.map((g) => g.pub) });
   const s = aud.sync(ctx.log);
   const fast = aud.checkFast(ctx.tg.guardians, ctx.log, clock());
   aud.warnings.push(...fast.warnings);
@@ -296,4 +304,4 @@ function verifyFile(file, trustFile = TRUST) {
     purpose: rc.request.purpose, index: rc.index, ts: rc.request.ts };
 }
 
-module.exports = { DIR, TRUST, exists, init, withVault, importDir, grant, revoke, read, forget, feed, verifyFile, agent, connectGuardians, guardianStatus, confirmForget };
+module.exports = { DIR, TRUST, exists, init, withVault, importDir, grant, revoke, read, forget, feed, verifyFile, agent, connectGuardians, guardianStatus, confirmForget, retryPending };
