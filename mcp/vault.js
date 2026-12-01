@@ -7,6 +7,8 @@ const path = require('path');
 const crypto = require('crypto');
 const { Log, Witness, Store, ThresholdGate, Agent, Auditor, verifyReceipt, verifyForgetReceipt, completeReceipt } = require('../src/parties');
 const { RemoteLog } = require('../src/remote');
+const { RemoteGuardian } = require('../src/guardian');
+const C = require('../src/crypto');
 
 const DIR = process.env.MNEMOWARD_VAULT || path.join(__dirname, 'vault');
 const STATE = path.join(DIR, 'state.json');
@@ -73,10 +75,43 @@ function init() {
   // MNEMOWARD_MODE=fast at init: release keys on a log-signed checkpoint and
   // check witness cosigning afterwards (see SPEC, read modes).
   const mode = process.env.MNEMOWARD_MODE === 'fast' ? 'fast' : 'strict';
-  const tg = new ThresholdGate({ clock, store, log, trust, t: 2, n: 3, mode });
+  // MNEMOWARD_GUARDIANS=url1,url2,url3: guardians run as servers on other
+  // machines (guardian/server.js). init writes one setup file per guardian;
+  // after each server is initialised from it, run guardians-connect.
+  const urls = (process.env.MNEMOWARD_GUARDIANS || '').split(',').map((u) => u.trim()).filter(Boolean);
+  let tg;
+  if (urls.length) {
+    if (!url) throw new Error('remote guardians need the public log (MNEMOWARD_LOG)');
+    const audit = C.encKeypair(), owner = C.signer();
+    const guardians = urls.map((u, i) => new RemoteGuardian({ url: u, index: i + 1, owner, log, clock }));
+    tg = new ThresholdGate({ clock, store, log, trust, t: 2, n: urls.length, mode, guardians, audit, owner });
+    for (const g of guardians)
+      atomicWrite(path.join(DIR, 'guardian-setup', `guardian${g.index}.json`), JSON.stringify({ v: 'mnemoward/guardian-setup-0.1',
+        index: g.index, url: g.url, ownerPub: owner.pub, audit, trust, readMode: mode, log: { url: log.url, vkey: log.vkey } }, null, 2));
+  } else tg = new ThresholdGate({ clock, store, log, trust, t: 2, n: 3, mode });
   const ctx = { log, witnesses, trust, store, tg, index: new Map(), outcomes: new Map() };
   save(ctx);
   return ctx;
+}
+
+// After each guardian server ran `init` with its setup file: learn its keys,
+// tell every guardian who its peers are, and delete the setup files (they hold
+// the audit key).
+function connectGuardians(ctx) {
+  const out = [];
+  for (const g of ctx.tg.guardians) {
+    if (!g.connect) throw new Error('this vault has local guardians');
+    const s = g.connect();
+    out.push({ name: g.name, url: g.url, pub: g.pub, records: s.records });
+  }
+  const pubs = ctx.tg.guardians.map((g) => g.pub);
+  for (const g of ctx.tg.guardians) { const r = g.setPeers(pubs); if (!r.ok) throw new Error(g.name + ': ' + r.why); }
+  fs.rmSync(path.join(DIR, 'guardian-setup'), { recursive: true, force: true });
+  return out;
+}
+function guardianStatus(ctx) {
+  return ctx.tg.guardians.map((g) => (g.status ? { name: g.name, url: g.url, ...g.status() }
+    : { name: g.name, local: true, records: g.leafOf.size, forgotten: [...g.forgotten] }));
 }
 
 function load() {
@@ -209,6 +244,20 @@ function forget(ctx, id, reason = 'owner request') {
     leaf: r.receipts[0] && r.receipts[0].statement.leaf, logIndexes: r.receipts.map((x) => x.index) };
 }
 
+// Finish a forget that is still pending (a guardian was offline) or not yet
+// cosigned by every witness: collect missing guardian statements, re-witness.
+function confirmForget(ctx, id) {
+  const dir = path.join(DIR, 'receipts');
+  const receipts = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.startsWith(`forget-${id}-`))
+    .map((f) => JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8'))) : [];
+  if (!receipts.length) return { ok: false, why: 'no forget receipts for ' + id };
+  let r = ctx.tg.confirmForget({ id, receipts }, ctx.witnesses);
+  r = ctx.tg.forgetResult(id, r.receipts.map((rc) => settle(ctx, rc)));
+  if (r.status !== 'complete') { sleep(Math.max(0, ctx.log.witnessMinIntervalMs || 0)); r = ctx.tg.confirmForget(r, ctx.witnesses); r = ctx.tg.forgetResult(id, r.receipts.map((rc) => settle(ctx, rc))); }
+  const files = r.receipts.map((rc) => saveReceipt('forget', `${id}-${rc.statement.name}`, rc));
+  return { ok: r.ok, status: r.status, complete: r.complete, receipts: r.receipts.length, files };
+}
+
 function feed(ctx) {
   // Fast mode: make sure witnesses have cosigned everything released so far.
   const pend = ctx.tg.guardians.flatMap((g) => g.unwitnessed);
@@ -247,4 +296,4 @@ function verifyFile(file, trustFile = TRUST) {
     purpose: rc.request.purpose, index: rc.index, ts: rc.request.ts };
 }
 
-module.exports = { DIR, TRUST, exists, init, withVault, importDir, grant, revoke, read, forget, feed, verifyFile, agent };
+module.exports = { DIR, TRUST, exists, init, withVault, importDir, grant, revoke, read, forget, feed, verifyFile, agent, connectGuardians, guardianStatus, confirmForget };

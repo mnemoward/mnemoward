@@ -1,0 +1,24 @@
+# Mnemoward guardian server (one of 2-of-3). Install: see deploy/guardian/README.md
+[Unit]
+Description=Mnemoward guardian
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=mw-guardian
+Group=mw-guardian
+Environment=HOST=127.0.0.1
+EnvironmentFile=/etc/mnemoward-guardian.env
+Environment=MNEMOWARD_GUARDIAN_DIR=/var/lib/mnemoward-guardian
+ExecStart=/opt/node/bin/node /opt/mnemoward-guardian/guardian/server.js serve
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/mnemoward-guardian
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

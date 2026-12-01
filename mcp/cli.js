@@ -20,7 +20,11 @@ const help = `mnemoward owner CLI. Vault: ${V.DIR}
   revoke <agent>                         revoke access
   feed [--json]                          feed: who, what, why, when, denials, forgets
   forget <id>                            forget a record for good, print receipts
-  verify <receipt.json> [--trust t.json] verify a receipt with public keys only`;
+  verify <receipt.json> [--trust t.json] verify a receipt with public keys only
+  confirm <id>                           finish a pending forget (guardian was offline, witnesses missing)
+  guardians-connect                      after remote guardian servers ran init: learn keys, set peers
+  guardians                              status of each guardian
+Remote guardians: MNEMOWARD_LOG=<log url> MNEMOWARD_GUARDIANS=<url1>,<url2>,<url3> init`;
 
 try {
   switch (cmd) {
@@ -82,6 +86,24 @@ try {
       if (!r.ok) { console.log('INVALID: ' + r.why); process.exit(2); }
       if (r.kind === 'read') console.log(`read receipt valid: agent ${r.agent}, records ${r.ids.join(',')}, purpose "${r.purpose}", log #${r.index}, witness quorum met`);
       else console.log(`forget receipt valid: record ${r.id}, guardian ${r.guardian}, log #${r.index}`);
+      break;
+    }
+    case 'confirm': {
+      if (!args[0]) die('id required');
+      const r = V.withVault((ctx) => V.confirmForget(ctx, args[0]));
+      if (!r.ok && !r.receipts) die(r.why);
+      console.log(`forget ${args[0]}: receipts ${r.receipts}, status: ${r.status}`);
+      break;
+    }
+    case 'guardians-connect': {
+      const r = V.withVault((ctx) => V.connectGuardians(ctx));
+      for (const g of r) console.log(`${g.name}  ${g.url}  key ${g.pub.slice(0, 16)}...  records ${g.records}`);
+      console.log('peers set on every guardian; setup files deleted');
+      break;
+    }
+    case 'guardians': {
+      const r = V.withVault((ctx) => V.guardianStatus(ctx));
+      for (const g of r) console.log(`${g.name}  ${g.url || 'local'}  ${g.ok === false ? 'OFFLINE: ' + g.why : `records ${g.records}, forgotten ${(g.forgotten || []).length}, log synced to ${g.synced ?? '-'}`}`);
       break;
     }
     default: console.log(help);

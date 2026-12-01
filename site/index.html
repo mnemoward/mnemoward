@@ -201,7 +201,7 @@
     <li>Copies cannot be recalled. An agent that read a record may keep it; the log attributes the read, it does not undo it.</li>
     <li>The stated purpose is not evidence of use.</li>
     <li>The development log is cosigned by local test witnesses until it joins the Witness Network, so witness independence is not yet real.</li>
-    <li>In the reference vault the three guardians can run on one machine; that tests the protocol, not resistance to theft of the machine.</li>
+    <li>The three guardians run on three machines (the owner's laptop and two cloud servers), but all belong to one person and two share a cloud provider: this protects against compromise of one machine, not against collusion. A guardian held by an independent party is the next step. Guardians also hold the owner's audit key, so they can read the owner's access history, never a record.</li>
     <li>Record titles are visible to the agent when it lists records; pseudonyms are planned.</li>
     <li>Key wrapping to the agent uses X25519; a hybrid with ML-KEM-768 is planned. The Shamir, HMAC and AES layers are not affected by quantum attacks.</li>
     <li>A forget protects against a compromised witness only once every witness has cosigned it; until then the owner sees it as pending.</li>

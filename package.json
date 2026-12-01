@@ -19,12 +19,13 @@
     "mcp/server.js",
     "mcp/cli.js",
     "mcp/vault.js",
+    "guardian/",
     "src/",
     "README.md",
     "LICENSE",
     "NOTICE"
   ],
   "scripts": {
-    "test": "node demo.js && node test.js && node test_keytree.js && node test_c2sp.js && node mcp/test_mcp.js"
+    "test": "node demo.js && node test.js && node test_keytree.js && node test_c2sp.js && node test_fast.js && node test_guardian.js && node mcp/test_mcp.js"
   }
 }

@@ -25,7 +25,7 @@ Not provided: proof of how data was used (the purpose is signed and visible to t
 | Role | What it is | Trust |
 |---|---|---|
 | Owner | the person whose data it is | trusts itself |
-| Guardian (Gate) | key holder; v0.3 uses n=3, t=2 (for example laptop, phone, server) | fewer than t are dishonest |
+| Guardian (Gate) | key holder; v0.3 uses n=3, t=2, each guardian a separate server (laptop, cloud servers) with its own key tree, shares and log reader; owner writes are signed by the owner key | fewer than t are dishonest |
 | Store | holds ciphertext (cloud, disk) | untrusted, sees only ciphertext |
 | Log | append-only Merkle log operator | untrusted, may hide entries or equivocate |
 | Witness | independent cosigners of checkpoints | fewer than k collude |
@@ -207,6 +207,6 @@ Next: v0.3.1 VRF pseudonyms for record IDs (RFC 9381), hybrid X25519 + ML-KEM-76
 ## 12. Security considerations
 
 - Titles returned by `vault_list` can leak content; use neutral titles until pseudonyms land.
-- In the reference vault all guardians may run on one machine; the threshold then protects the protocol logic, not against theft of that machine.
+- Guardians can run as separate servers (`guardian/server.js`). The development deployment runs guardian 1 on the owner's laptop, guardian 2 on the log's server and guardian 3 on a second cloud server. All three still belong to one person and two of them to one cloud provider, so this protects against theft or compromise of one machine, not against collusion. The next step is a guardian run by an independent party. Each guardian also holds the owner's audit key, so a guardian can read the owner's own access history (who read what and why), though never a record.
 - Until the log is on the Witness Network, its checkpoints are cosigned by local test witnesses and independence is not yet real.
 - The read outcome shown in the feed comes from guardian notes; signed outcomes in the log are planned.

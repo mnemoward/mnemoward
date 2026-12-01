@@ -59,6 +59,8 @@ node mcp/cli.js verify <receipt.json> --trust trust.json
 
 Environment: `MNEMOWARD_VAULT` (vault directory), `MNEMOWARD_AGENT` (agent name for the server), `MNEMOWARD_LOG` (use a remote Tessera log instead of the local one).
 
+Remote guardians: each guardian can run as its own server (`node guardian/server.js serve`, no dependencies). The owner's vault talks to them over HTTPS and signs every write (shares, grants, forgets) with the owner key; a guardian releases its share only for a logged, witnessed request, reads the public log itself and holds no log write token. Setup: `MNEMOWARD_LOG=... MNEMOWARD_GUARDIANS=url1,url2,url3 node mcp/cli.js init`, then `node guardian/server.js init <setup file>` on each machine, then `node mcp/cli.js guardians-connect`. See [deploy/guardian/README.md](deploy/guardian/README.md). Tests: `node test_guardian.js` (offline) and `test_guardian_http.js` (three processes against the public log).
+
 Read modes: by default a guardian releases a key only on a checkpoint that witnesses cosigned (strict). `MNEMOWARD_MODE=fast` at `init` lets guardians release on a log-signed checkpoint and has the owner's feed check witness cosigning afterwards; it detects a hidden read instead of preventing it. See SPEC section 5.1.
 
 ## What is in the box
@@ -80,7 +82,7 @@ Tamarin models cover reads (S1), the threshold (T) and forget (F). S1 and T are 
 ## Honest limits
 
 - Witnesses on the dev log are local test keys for now. Independent witnesses come once the log joins the Witness Network.
-- The reference vault can run all three guardians on one machine. That checks the protocol, not resistance to theft of that machine.
+- Guardians can run as separate servers (`guardian/server.js`). The development deployment runs guardian 1 on the owner's laptop, guardian 2 on the log's server and guardian 3 on a second cloud server. All three still belong to one person and two of them to one cloud provider, so this protects against theft or compromise of one machine, not against collusion. The next step is a guardian run by an independent party. Each guardian also holds the owner's audit key, so a guardian can read the owner's own access history (who read what and why), though never a record.
 - An agent that already read a record may keep a copy. The log proves that it read; cryptography cannot unread.
 - Plaintext that enters a model's context is outside the protocol.
 - The purpose in a request is signed and shown to the owner, but it is the agent's statement. It does not prove how the data was actually used.

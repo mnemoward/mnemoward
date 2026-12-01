@@ -365,6 +365,7 @@ class Gate {
     this.grants = new Map();          // agent pub -> grant
     this.nonces = new Set();
     this.view = null;                 // gate's own last verified head
+    this.unlogged = new Map();        // id -> forget statement not yet in the log (guardian servers)
   }
   get auditPub() { return this.audit.pub; }
   get pub() { return this.sig.pub; }
@@ -402,11 +403,12 @@ class Gate {
     return { mode: this.mode, index: this.index, name: this.name, peers: this.peers, synced: this.synced,
       keys: this.keys, leafOf: [...this.leafOf], nextLeaf: this.nextLeaf, forgotten: [...this.forgotten],
       sig: this.sig, catalog: [...this.catalog], grants: [...this.grants], nonces: [...this.nonces], view: this.view,
-      readMode: this.readMode, unwitnessed: this.unwitnessed };
+      readMode: this.readMode, unwitnessed: this.unwitnessed, unlogged: [...this.unlogged] };
   }
   static fromJSON(j, { clock, store, log, trust, audit }) {
     const g = new Gate({ clock, store, log, trust, audit, mode: j.mode, index: j.index, name: j.name, readMode: j.readMode || 'strict' });
     g.unwitnessed = j.unwitnessed || [];
+    g.unlogged = new Map(j.unlogged || []);
     Object.assign(g, { peers: j.peers, synced: j.synced, nextLeaf: j.nextLeaf, view: j.view });
     g.keys = KeyTree.fromJSON(j.keys);
     g.leafOf = new Map(j.leafOf); g.forgotten = new Set(j.forgotten);
@@ -428,7 +430,12 @@ class Gate {
       try { st = JSON.parse(C.openSealed(this.audit.priv, e.box, INFO_FORGET).toString()); } catch { continue; }
       if (!this.peers.includes(st.statement.gate) || !C.verifySig(st.statement.gate, st.statement, st.sig)) continue;
       const id = st.statement.id;
-      if (this.leafOf.has(id) && !this.forgotten.has(id)) this.forget(id, [], `synced from log #${i}`);
+      if (this.leafOf.has(id) && !this.forgotten.has(id)) {
+        // A guardian server holds no log write token: it punctures now and
+        // keeps the signed statement for the owner's device to log.
+        if (this.noLogWrites || (this.log.remote && !this.log.token)) { const st = this.forgetStatement(id, `synced from log #${i}`); if (st.ok) this.unlogged.set(id, st); }
+        else this.forget(id, [], `synced from log #${i}`);
+      }
     }
     this.synced = Math.max(this.synced, head.size);
     return null;
@@ -438,6 +445,16 @@ class Gate {
   // and log a signed statement readable by the owner. Returns a receipt that
   // anyone can check with public keys (like a read receipt).
   forget(id, witnesses, reason = '') {
+    const st = this.forgetStatement(id, reason);
+    if (!st.ok) return st;
+    const index = this.log.submit(Buffer.from(st.entry));
+    // The key is already destroyed; with C2SP batching the receipt may wait
+    // for the next checkpoint (complete it later with completeReceipt).
+    return { ok: true, receipt: attachCheckpoint({ statement: st.statement, sig: st.sig, index, entry: st.entry }, this.log, witnesses) };
+  }
+  // Puncture and sign, without touching the log. A remote guardian returns
+  // this to the owner's device, which logs it (guardians hold no write token).
+  forgetStatement(id, reason = '') {
     const leaf = this.leafOf.get(id);
     if (leaf === undefined || this.forgotten.has(id)) return { ok: false, why: 'unknown or already forgotten' };
     const before = this.keys.shape();
@@ -449,10 +466,7 @@ class Gate {
     const sig = this.sig.sign(statement);
     const inner = Buffer.from(C.canon({ statement, sig }));
     const entry = Buffer.from(C.canon({ v: 'rm0.2/forget', rc: C.b64(sha(inner)), box: C.sealTo(this.auditPub, inner, INFO_FORGET) }));
-    const index = this.log.submit(entry);
-    // The key is already destroyed; with C2SP batching the receipt may wait
-    // for the next checkpoint (complete it later with completeReceipt).
-    return { ok: true, receipt: attachCheckpoint({ statement, sig, index, entry: entry.toString() }, this.log, witnesses) };
+    return { ok: true, statement, sig, entry: entry.toString() };
   }
 
   // Release record keys only if the read request is provably in a witnessed log.
@@ -527,14 +541,18 @@ class Gate {
 // puncturable leaf key. Each guardian checks the logged receipt on its own and
 // seals only its share to the agent. Any t shares rebuild DK on the agent side.
 class ThresholdGate {
-  constructor({ clock, store, log, trust, t = 2, n = 3, mode = 'strict', forgetRule = 'all' }) {
+  // guardians: optional prebuilt list (for example RemoteGuardian objects that
+  // talk to guardian servers on other machines); default is n local Gates.
+  constructor({ clock, store, log, trust, t = 2, n = 3, mode = 'strict', forgetRule = 'all', guardians = null, audit = null, owner = null }) {
     // forgetRule 'quorum' is the pre-Tamarin rule, kept only to reproduce attack 3.
     if (forgetRule !== 'quorum') { const qe = quorumError(trust); if (qe) throw new Error(qe); }
     this.t = t; this.n = n; this.store = store; this.trust = trust; this.forgetRule = forgetRule;
-    this.audit = C.encKeypair();
-    this.guardians = Array.from({ length: n }, (_, i) =>
+    this.audit = audit || C.encKeypair();
+    this.owner = owner || C.signer();  // signs owner commands to remote guardians
+    this.guardians = guardians || Array.from({ length: n }, (_, i) =>
       new Gate({ clock, store, log, trust, audit: this.audit, mode: 'share', index: i + 1, name: 'guardian' + (i + 1), readMode: mode }));
-    for (const g of this.guardians) g.peers = this.guardians.filter((x) => x !== g).map((x) => x.pub);
+    this.n = this.guardians.length;
+    if (!guardians) for (const g of this.guardians) g.peers = this.guardians.filter((x) => x !== g).map((x) => x.pub);
   }
   get auditPub() { return this.audit.pub; }
   get mode() { return this.guardians[0].readMode; }
@@ -544,8 +562,9 @@ class ThresholdGate {
     this.store.put(id, C.aeadSeal(dk, Buffer.from(text), id));
     const shares = Shamir.split(dk, this.t, this.n);
     for (const g of this.guardians) {
-      const k = g.issue(id, tags);
       const sh = shares[g.index - 1];
+      if (g.putShare) { g.putShare(id, tags, sh.y); sh.y.fill(0); continue; }
+      const k = g.issue(id, tags);
       this.store.put(g.shareRef(id), C.aeadSeal(k, sh.y, g.shareRef(id)));
       k.fill(0); sh.y.fill(0);
     }
@@ -553,12 +572,15 @@ class ThresholdGate {
   }
   grant(agentPub, g) { for (const x of this.guardians) x.grant(agentPub, g); }
   revoke(agentPub) { for (const x of this.guardians) x.revoke(agentPub); }
-  toJSON() { return { t: this.t, n: this.n, audit: this.audit, guardians: this.guardians }; }
+  toJSON() { return { t: this.t, n: this.n, audit: this.audit, owner: this.owner, guardians: this.guardians }; }
   static fromJSON(j, { clock, store, log, trust }) {
     const tg = Object.create(ThresholdGate.prototype);
     tg.t = j.t; tg.n = j.n; tg.store = store; tg.trust = trust; tg.forgetRule = 'all';
     tg.audit = C.encKeypair(j.audit);
-    tg.guardians = j.guardians.map((gj) => Gate.fromJSON(gj, { clock, store, log, trust, audit: tg.audit }));
+    tg.owner = j.owner ? C.signerFromJSON(j.owner) : C.signer();
+    tg.guardians = j.guardians.map((gj) => (gj.kind === 'remote'
+      ? require('./guardian').RemoteGuardian.fromJSON(gj, { log, owner: tg.owner, clock })
+      : Gate.fromJSON(gj, { clock, store, log, trust, audit: tg.audit })));
     return tg;
   }
   release(receipt) {
@@ -606,7 +628,9 @@ class ThresholdGate {
     const have = new Set(receipts.map((r) => r.statement.gate));
     for (const g of this.guardians) {
       if (!g.online || have.has(g.pub)) continue;
-      if (!g.forgotten.has(prev.id)) { const r = g.forget(prev.id, witnesses, 'completing forget'); if (r.ok) receipts.push(r.receipt); }
+      // A remote guardian may already have punctured (synced from the log); it
+      // then returns its stored statement so the owner can log it.
+      if (g.putShare || !g.forgotten.has(prev.id)) { const r = g.forget(prev.id, witnesses, 'completing forget'); if (r.ok) receipts.push(r.receipt); }
     }
     const log = this.guardians[0].log;
     const cp = log.checkpoint(witnesses);
@@ -807,4 +831,4 @@ class Auditor {
 }
 
 module.exports = { Log, Witness, Store, Gate, ThresholdGate, Agent, Auditor, verifyCheckpoint, verifyC2SPCheckpoint,
-  verifyReceipt, verifyForgetReceipt, completeReceipt, witnessReceipt, cosigners, quorums, quorumError };
+  verifyReceipt, verifyForgetReceipt, completeReceipt, witnessReceipt, cosigners, quorums, quorumError, INFO_FORGET };

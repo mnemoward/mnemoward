@@ -18,6 +18,9 @@ mnemoward.org {
 			respond "forbidden" 403
 		}
 	}
+	handle_path /guardian/2/* {
+		reverse_proxy 127.0.0.1:7802
+	}
 	handle {
 		root * /var/www/mnemoward
 		file_server
