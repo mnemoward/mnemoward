@@ -1,6 +1,6 @@
 {
   "name": "mnemoward-mcp",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "MCP gateway where every read of personal data by an AI agent is written to a witnessed transparency log before a key is released, and every forget leaves a verifiable receipt.",
   "mcpName": "org.mnemoward/mnemoward",
   "license": "Apache-2.0",
