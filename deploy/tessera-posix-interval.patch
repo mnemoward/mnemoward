@@ -1,21 +1,25 @@
 diff --git a/cmd/conformance/posix/main.go b/cmd/conformance/posix/main.go
-index dadc590..7d5f859 100644
+index dadc590..69265c7 100644
 --- a/cmd/conformance/posix/main.go
 +++ b/cmd/conformance/posix/main.go
-@@ -47,6 +47,7 @@ var (
+@@ -47,6 +47,8 @@ var (
  	additionalPrivateKeyFiles = []string{}
  	slogLevel                 = flag.Int("slog_level", 0, "The cut-off threshold for structured logging. Default is 0 (INFO). See https://pkg.go.dev/log/slog#Level for other levels.")
  	logFormat                 = flag.String("log_format", "text", "The format of the logs: text or json.")
 +	checkpointInterval        = flag.Duration("checkpoint_interval", 10*time.Second, "Minimum interval between new checkpoints (Mnemoward patch).")
++	batchMaxAge               = flag.Duration("batch_max_age", time.Second, "Maximum time an entry waits before its batch is sequenced (Mnemoward patch).")
  	mirrorPolicyFile          = flag.String("mirror_policy", "", "File containing the mirror policy in tlog-policy format. If unset, no mirroring will be performed.")
  )
  
-@@ -98,7 +99,7 @@ func main() {
+@@ -98,9 +100,9 @@ func main() {
  
  	opts := tessera.NewAppendOptions().
  		WithCheckpointSigner(s, a...).
 -		WithCheckpointInterval(time.Second).
 +		WithCheckpointInterval(*checkpointInterval).
  		WithCheckpointRepublishInterval(time.Minute).
- 		WithBatching(256, time.Second).
+-		WithBatching(256, time.Second).
++		WithBatching(256, *batchMaxAge).
  		WithAntispam(tessera.DefaultAntispamInMemorySize, antispam)
+ 	if *mirrorPolicyFile != "" {
+ 		b, err := os.ReadFile(*mirrorPolicyFile)
