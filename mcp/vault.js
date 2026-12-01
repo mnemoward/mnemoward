@@ -5,7 +5,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { Log, Witness, Store, ThresholdGate, Agent, Auditor, verifyReceipt, verifyForgetReceipt, completeReceipt } = require('../src/parties');
+const { Log, Witness, Store, ThresholdGate, Gate, Agent, Auditor, verifyReceipt, verifyForgetReceipt, completeReceipt } = require('../src/parties');
 const { RemoteLog } = require('../src/remote');
 const { RemoteGuardian } = require('../src/guardian');
 const C = require('../src/crypto');
@@ -36,6 +36,8 @@ function lock() {
     }
   }
 }
+// Long operations (guardian replacement) refresh the lock so it is not taken as stale.
+const keepLock = () => { try { const n = new Date(); fs.utimesSync(LOCK, n, n); } catch { /* not locked */ } };
 const unlock = () => { try { fs.rmdirSync(LOCK); } catch { /* already gone */ } };
 
 const exists = () => fs.existsSync(STATE);
@@ -89,7 +91,7 @@ function init() {
       atomicWrite(path.join(DIR, 'guardian-setup', `guardian${g.index}.json`), JSON.stringify({ v: 'mnemoward/guardian-setup-0.1',
         index: g.index, url: g.url, ownerPub: owner.pub, trust, readMode: mode, log: { url: log.url, vkey: log.vkey } }, null, 2));
   } else tg = new ThresholdGate({ clock, store, log, trust, t: 2, n: 3, mode });
-  const ctx = { log, witnesses, trust, store, tg, index: new Map(), outcomes: new Map() };
+  const ctx = { log, witnesses, trust, store, tg, index: new Map(), outcomes: new Map(), grants: new Map() };
   save(ctx);
   return ctx;
 }
@@ -126,12 +128,12 @@ function load() {
   const trust = trustOf(log, witnesses);
   const store = Store.fromJSON(j.store);
   const tg = ThresholdGate.fromJSON(j.tg, { clock, store, log, trust });
-  return { log, witnesses, trust, store, tg, index: new Map(j.index), outcomes: new Map(j.outcomes || []) };
+  return { log, witnesses, trust, store, tg, index: new Map(j.index), outcomes: new Map(j.outcomes || []), grants: new Map(j.grants || []) };
 }
 
 function save(ctx) {
   const j = { v: 'mnemoward/0.1', log: ctx.log, witnesses: ctx.witnesses, store: ctx.store, tg: ctx.tg,
-    index: [...ctx.index], outcomes: [...ctx.outcomes] };
+    index: [...ctx.index], outcomes: [...ctx.outcomes], grants: [...(ctx.grants || [])] };
   atomicWrite(STATE, JSON.stringify(j));
   // Public keys only: enough for any third party to verify receipts.
   const pub = ctx.log.remote
@@ -183,13 +185,17 @@ function importDir(ctx, dir, tag) {
 
 function grant(ctx, name, scopes, maxReads, days) {
   const a = agent(name);
-  const r = ctx.tg.grant(a.pub, { encPub: a.enc.pub, scopes, maxReads, expires: clock() + days * 86_400_000 });
+  const g = { encPub: a.enc.pub, scopes, maxReads, expires: clock() + days * 86_400_000 };
+  const r = ctx.tg.grant(a.pub, g);
+  // Kept by the owner so a replaced guardian can be given the same grants.
+  if (ctx.grants) ctx.grants.set(name, { scopes, maxReads, expires: g.expires });
   return { agent: name, pub: a.pub, scopes, maxReads, days, pending: (r && r.pending) || [] };
 }
 function revoke(ctx, name) {
   const a = agent(name, false);
   if (!a) return { ok: false, why: 'unknown agent ' + name };
   const r = ctx.tg.revoke(a.pub);
+  if (ctx.grants) ctx.grants.delete(name);
   return { ok: true, pending: (r && r.pending) || [] };
 }
 
@@ -305,4 +311,85 @@ function verifyFile(file, trustFile = TRUST) {
     purpose: rc.request.purpose, index: rc.index, ts: rc.request.ts };
 }
 
-module.exports = { DIR, TRUST, exists, init, withVault, importDir, grant, revoke, read, forget, feed, verifyFile, agent, connectGuardians, guardianStatus, confirmForget, retryPending };
+// Replace guardian `index` with `fresh` (a RemoteGuardian whose server ran
+// init with a setup file from guardianSetup, or a local Gate in tests).
+// A share cannot be moved: the old guardian may keep it. So every record gets
+// a new key: the owner reads each record through the log (purpose names the
+// move), stores it again under a new id with shares for the new set, then
+// forgets the old id on the old set. Two old guardians puncture their old
+// leaves, so the old guardian's share opens nothing, even if it kept a copy.
+// Live grants are given again to all three. Nothing changes until every read
+// succeeded.
+function replaceGuardian(ctx, index, fresh, { log: report = () => {} } = {}) {
+  const say = (m) => { keepLock(); report(m); };
+  const tg = ctx.tg;
+  const pos = tg.guardians.findIndex((g) => g.index === index);
+  if (pos < 0) throw new Error('no guardian ' + index);
+  if (fresh.connect) fresh.connect();
+  if (!fresh.pub || tg.guardians.some((g) => g.pub === fresh.pub)) throw new Error('new guardian has no key or is already in the set');
+  const live = [...ctx.index].filter(([, m]) => !m.forgotten);
+  const tags = [...new Set(live.flatMap(([, m]) => m.tags))];
+  const mover = 'owner-move-guardian' + index;
+  const texts = new Map();
+  if (live.length) {
+    grant(ctx, mover, tags, live.length, 1);
+    try {
+      for (let i = 0; i < live.length; i += 20) {
+        const ids = live.slice(i, i + 20).map(([id]) => id);
+        keepLock();
+        const r = read(ctx, mover, ids, `move guardian ${index} to a new guardian`);
+        if (!r.ok) throw new Error('read failed, nothing changed: ' + r.why);
+        for (const id of ids) texts.set(id, r.data[id]);
+        say(`read ${texts.size}/${live.length}`);
+      }
+    } finally { revoke(ctx, mover); }
+  }
+  const old = tg.guardians.slice();
+  const next = old.slice(); next[pos] = fresh;
+  // Peers: every guardian applies forgets logged by the others.
+  const pubs = next.map((g) => g.pub);
+  for (const g of next) {
+    if (g.setPeers) { const r = g.setPeers(pubs); if (!r.ok) throw new Error(g.name + ': ' + r.why); } else g.peers = pubs.filter((p) => p !== g.pub);
+  }
+  tg.guardians = next;
+  const moved = [];
+  for (const [id, m] of live) {
+    const nid = 'r' + crypto.randomBytes(9).toString('base64url');
+    tg.put(nid, m.tags, texts.get(id));
+    ctx.index.set(nid, { ...m, added: clock(), prev: id });
+    moved.push([id, nid]);
+  }
+  say(`stored ${moved.length} records under new keys`);
+  // Forget the old ids on the old set (the dropped guardian too, if it answers).
+  tg.guardians = old;
+  const forgets = [];
+  try {
+    for (const [id] of moved) {
+      keepLock();
+      const f = forget(ctx, id, `moved to a new key (guardian ${index} replaced)`);
+      forgets.push({ id, ok: f.ok, status: f.status });
+      ctx.index.delete(id);
+    }
+  } finally { tg.guardians = next; }
+  say(`forgot ${forgets.filter((f) => f.ok).length}/${moved.length} old keys`);
+  const regranted = [];
+  for (const [name, g] of ctx.grants || []) {
+    if (g.expires <= clock() || name === mover) continue;
+    const a = agent(name, false);
+    if (!a) continue;
+    tg.grant(a.pub, { encPub: a.enc.pub, scopes: g.scopes, maxReads: g.maxReads, expires: g.expires });
+    regranted.push(name);
+  }
+  return { ok: forgets.every((f) => f.ok), moved, forgets, regranted,
+    note: regranted.length ? null : 'no stored grants: grant your agents again' };
+}
+
+// Setup file for a new guardian that will replace guardian `index`.
+function guardianSetup(ctx, index, url) {
+  const f = path.join(DIR, 'guardian-setup', `guardian${index}-new.json`);
+  atomicWrite(f, JSON.stringify({ v: 'mnemoward/guardian-setup-0.1', index, url, ownerPub: ctx.tg.owner.pub,
+    trust: ctx.trust, readMode: ctx.tg.mode, log: { url: ctx.log.url, vkey: ctx.log.vkey } }, null, 2));
+  return f;
+}
+
+module.exports = { replaceGuardian, guardianSetup, DIR, TRUST, exists, init, withVault, importDir, grant, revoke, read, forget, feed, verifyFile, agent, connectGuardians, guardianStatus, confirmForget, retryPending };

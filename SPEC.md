@@ -45,7 +45,7 @@ All signed objects are canonical JSON (keys sorted recursively, close to RFC 878
 
 ### 4.2 Grant
 
-`{agent_pub, enc_pub, scopes[], max_reads, expires}`, held by each guardian.
+`{agent_pub, enc_pub, scopes[], max_reads, expires, audit_pub}`, held by each guardian. `audit_pub` (since v0.3.2) is the owner's audit public key; the audit copy check in section 5 uses it.
 
 ### 4.3 Read request and log entry
 
@@ -100,7 +100,7 @@ A verifier checks: the signature on the request or statement; that `entry.rc` co
 
 1. The agent builds and signs a ReadRequest, builds the Entry and submits it to the log.
 2. The log appends it; witnesses cosign the next checkpoint only if it is consistent with what they saw before. On conflict they keep both signed checkpoints as evidence.
-3. The agent obtains the checkpoint and inclusion proof and sends the receipt to each guardian.
+3. The agent obtains the checkpoint and inclusion proof and sends the receipt to each guardian. The reference client sends it to all guardians at once and continues as soon as t of them released, so a slow or unreachable guardian does not delay a read.
 4. Each guardian checks, in this fixed order: agent signature, timestamp freshness, nonce uniqueness; checkpoint signature and witness quorum; inclusion; that `rc` matches; that the entry carries an audit copy `box` and that `bs` is the requesting agent's valid signature over `rc` and the hash of `box`; consistency with its previous view of the log; it applies peer forgets from the log (section 7); only then policy: grant, revocation, expiry; the audit copy check (since v0.3.2: `ao` must match `box.epk`, `box` must open under `ao` and the owner's audit public key named in the owner-signed grant, and the plaintext must equal `canon({request, reqSig})`); scopes, quota, and whether the record was forgotten.
 5. If all pass, guardian i decrypts its share and seals it to the agent: `Seal(enc_pub, share_i, "readmark/v0.1/wrap:" + id + ":" + i)`.
 6. The agent combines t shares into DK and decrypts the record.
@@ -133,6 +133,10 @@ Most of the remaining 1.3 s is the log's own sequencing (it integrates new entri
 - Each guardian punctures its own tree, deletes its share blob, and logs a signed ForgetStatement. The owner receives one receipt per guardian.
 - A forget is **complete** only when all n guardians have punctured and all n witnesses have cosigned a checkpoint that contains every forget statement (section 7); until then it is **pending** (a guardian is missing) or **guardians_done** (witness cosignatures are missing). `confirmForget` finishes it later, and the owner's auditor warns about forgets that stay incomplete.
 - The promise is "the key no longer exists at honest guardians". Erasure of bits on disk cannot be proven, and an agent that read the record earlier may hold a copy; the log proves that it read.
+
+### 6.1 Replacing a guardian
+
+A share cannot be taken back from a guardian that leaves: it may keep a copy. So replacing guardian i moves every live record to a new key. The owner reads each record through the log like any agent (a temporary grant, purpose "move guardian i to a new guardian", visible in the owner feed), stores it again under a new record id with a fresh key and fresh shares for the new set, and forgets the old id on the old set. Once two old guardians have punctured the old leaf, the leaving guardian's share opens nothing, whatever it kept. Peers are reset so that every guardian applies the others' forgets, and live grants are given again to all guardians. Nothing changes until every read succeeded. Reference: `cli.js guardians-setup` and `guardians-replace`.
 
 ## 7. Threshold forget: attacks found by Tamarin and fixes
 

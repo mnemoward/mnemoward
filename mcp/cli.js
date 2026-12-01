@@ -25,6 +25,8 @@ const help = `mnemoward owner CLI. Vault: ${V.DIR}
   guardians-connect                      after remote guardian servers ran init: learn keys, set peers
   guardians                              status of each guardian
   retry                                  deliver grant/revoke commands that waited for an offline guardian
+  guardians-setup <n> <url>              setup file for a new guardian that will replace guardian n
+  guardians-replace <n> <url>            after it ran init: move every record to new keys with the new guardian
 Remote guardians: MNEMOWARD_LOG=<log url> MNEMOWARD_GUARDIANS=<url1>,<url2>,<url3> init`;
 
 try {
@@ -109,6 +111,25 @@ try {
       for (const d of r.done) console.log('delivered: ' + d);
       for (const p of r.pending) console.log(`still pending: guardian${p.guardian} ${p.op} (${p.why || 'offline'})`);
       if (!r.done.length && !r.pending.length) console.log('nothing pending');
+      break;
+    }
+    case 'guardians-setup': {
+      if (!args[0] || !args[1]) die('usage: guardians-setup <n> <url>');
+      const f = V.withVault((ctx) => V.guardianSetup(ctx, Number(args[0]), args[1]));
+      console.log('setup file: ' + f);
+      console.log('copy it to the new guardian machine only, run "guardian/server.js init <file>" there, then guardians-replace');
+      break;
+    }
+    case 'guardians-replace': {
+      if (!args[0] || !args[1]) die('usage: guardians-replace <n> <url>');
+      const { RemoteGuardian } = require('../src/guardian');
+      const r = V.withVault((ctx) => {
+        const fresh = new RemoteGuardian({ url: args[1], index: Number(args[0]), owner: ctx.tg.owner, log: ctx.log });
+        return V.replaceGuardian(ctx, Number(args[0]), fresh, { log: (m) => console.log(m) });
+      });
+      for (const [a, b] of r.moved) console.log(`${a} -> ${b}`);
+      console.log(`old keys forgotten: ${r.forgets.filter((f) => f.ok).length} of ${r.forgets.length} (${[...new Set(r.forgets.map((f) => f.status))].join(', ')})`);
+      console.log(r.regranted.length ? 'grants given again: ' + r.regranted.join(', ') : r.note);
       break;
     }
     case 'guardians': {

@@ -12,8 +12,8 @@ if (!process.env.MNEMOWARD_LOG || !process.env.MNEMOWARD_LOG_TOKEN) { console.lo
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mw-guardians-'));
 const vault = path.join(root, 'vault');
 process.env.MNEMOWARD_VAULT = vault;
-const ports = [17801, 17802, 17803];
-const urls = ports.map((p) => `http://127.0.0.1:${p}`);
+const ports = [17801, 17802, 17803, 17804];
+const urls = ports.slice(0, 3).map((p) => `http://127.0.0.1:${p}`);
 const procs = new Map();
 let checks = 0, failures = 0;
 const ok = (label, cond, detail = '') => { checks++; if (!cond) failures++; console.log(cond ? 'OK  ' : 'FAIL', label, detail ? '-> ' + detail : ''); };
@@ -74,6 +74,22 @@ const stopG = (i) => new Promise((res) => { const p = procs.get(i); if (!p) retu
     ok('owner feed shows the reads and the forget', feed.rows.some((x) => x.kind === 'forget') && feed.rows.filter((x) => x.kind !== 'forget').length >= 3);
     const gs = V.withVault((ctx) => V.guardianStatus(ctx));
     ok('every guardian reports the record as forgotten', gs.every((g) => (g.forgotten || []).includes(ids['pressure.md'])));
+
+    // Replace guardian 3 with a new server (process 4, same index 3).
+    const setup4 = cli('guardians-setup', '3', 'http://127.0.0.1:17804').match(/setup file: (.*)/)[1];
+    execFileSync(process.execPath, [path.join(__dirname, 'guardian/server.js'), 'init', setup4], { env: { ...process.env, MNEMOWARD_GUARDIAN_DIR: gdir(4) } });
+    await startG(4);
+    const out = cli('guardians-replace', '3', 'http://127.0.0.1:17804');
+    ok('replace moved the live record and gave the grant again', /old keys forgotten: 1 of 1 \(complete\)/.test(out) && /grants given again: doctor/.test(out), out.trim().split('\n').slice(-2).join(' | '));
+    const nid = out.match(new RegExp(ids['diary.md'] + ' -> (\\S+)'))[1];
+    await stopG(3);
+    r = read(nid, 'after the move, old guardian 3 gone');
+    ok('read works with guardians 1, 2 and the new one, old 3 stopped', r.ok && r.data[nid] === 'Slept badly.', r.why);
+    r = read(ids['diary.md'], 'old id');
+    ok('old id refused', !r.ok, r.why);
+    await stopG(1);
+    r = read(nid, 'guardian 1 down');
+    ok('new guardian really serves: read with guardian 2 and the new one only', r.ok, r.why);
   } catch (e) { failures++; console.log('FAIL exception:', e.message); }
   finally {
     for (const i of [...procs.keys()]) await stopG(i);
