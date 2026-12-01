@@ -59,7 +59,7 @@ Entry       = {v: "rm0.1/entry",
                bs:  Sign(agent_key, canon({v: "mnemoward/audit-copy", rc, h: SHA-256(canon(box))}))}
 ```
 
-`Seal` is X25519 ephemeral-static, HKDF-SHA256 (salt = ephemeral public key, info as given), AES-256-GCM. Witnesses, guardians and third parties see only hashes and ciphertext. `bs` (since v0.3.1) is the agent's signature binding the audit copy to the request. Since v0.3.2 the agent also sends each guardian `ao`, the X25519 ephemeral secret of `box`, outside the log. `ao` opens this one box and nothing else; the guardian uses it to check that `box` is the request sealed to the owner's audit key (section 8). `ao` is never logged and is dropped from receipts.
+`Seal` is X25519 ephemeral-static, HKDF-SHA256 (salt = the ASCII bytes of the base64url encoding of the ephemeral public key, info as given), AES-256-GCM. Witnesses, guardians and third parties see only hashes and ciphertext. `bs` (since v0.3.1) is the agent's signature binding the audit copy to the request. Since v0.3.2 the agent also sends each guardian `ao`, the X25519 ephemeral secret of `box`, outside the log. `ao` opens this one box and nothing else; the guardian uses it to check that `box` is the request sealed to the owner's audit key (section 8). `ao` is never logged and is dropped from receipts.
 
 ### 4.4 Forget statement and entry
 
@@ -91,17 +91,18 @@ Merkle tree: RFC 9162 (`leaf = SHA-256(0x00 || entry)`, `node = SHA-256(0x01 || 
 ### 4.6 Receipt
 
 ```
-Receipt = {request | statement, sig, index, entry, checkpoint, inclusion[]}
+Read:   {request, reqSig, index, entry, checkpoint, inclusion[]}
+Forget: {statement, sig, index, entry, checkpoint, inclusion[]}
 ```
 
-A verifier checks: the signature on the request or statement; that `entry.rc` commits to it; inclusion of `entry` at `index` under the checkpoint root; the log signature; and a quorum of fresh witness cosignatures.
+A verifier checks: the signature on the request or statement; that the entry commits to it (for a read, `entry.rc` is the hash of `{request, reqSig}`; for a forget since v0.3.1, the entry carries the statement and signature themselves); inclusion of `entry` at `index` under the checkpoint root; the log signature; and a quorum of fresh witness cosignatures.
 
 ## 5. Read protocol
 
 1. The agent builds and signs a ReadRequest, builds the Entry and submits it to the log.
 2. The log appends it; witnesses cosign the next checkpoint only if it is consistent with what they saw before. On conflict they keep both signed checkpoints as evidence.
 3. The agent obtains the checkpoint and inclusion proof and sends the receipt to each guardian. The reference client sends it to all guardians at once and continues as soon as t of them released, so a slow or unreachable guardian does not delay a read.
-4. Each guardian checks, in this fixed order: agent signature, timestamp freshness, nonce uniqueness; checkpoint signature and witness quorum; inclusion; that `rc` matches; that the entry carries an audit copy `box` and that `bs` is the requesting agent's valid signature over `rc` and the hash of `box`; consistency with its previous view of the log; it applies peer forgets from the log (section 7); only then policy: grant, revocation, expiry; the audit copy check (since v0.3.2: `ao` must match `box.epk`, `box` must open under `ao` and the owner's audit public key named in the owner-signed grant, and the plaintext must equal `canon({request, reqSig})`); scopes, quota, and whether the record was forgotten.
+4. Each guardian checks, in this fixed order: agent signature, timestamp freshness, nonce uniqueness; checkpoint signature and witness quorum; inclusion; that `rc` matches; that the entry carries an audit copy `box` and that `bs` is the requesting agent's valid signature over `rc` and the hash of `box`; it applies peer forgets from the log (section 7); consistency with its previous view of the log; only then policy: grant, revocation, expiry; the audit copy check (since v0.3.2: `ao` must match `box.epk`, `box` must open under `ao` and the owner's audit public key named in the owner-signed grant, and the plaintext must equal `canon({request, reqSig})`); then per record whether it was forgotten, whether it is known, and whether its tags are within the grant's scopes; quota last.
 5. If all pass, guardian i decrypts its share and seals it to the agent: `Seal(enc_pub, share_i, "readmark/v0.1/wrap:" + id + ":" + i)`.
 6. The agent combines t shares into DK and decrypts the record.
 
@@ -130,11 +131,15 @@ Most of the remaining 1.3 s is the log's own sequencing (it integrates new entri
 - Key tree: GGM. A node seed s has children `HMAC-SHA256(s, "L")` and `HMAC-SHA256(s, "R")`. Depth 32 (about 4 billion records).
 - A guardian stores a frontier: a set of node seeds whose subtrees cover every live leaf. To forget a leaf it removes the covering node and inserts the siblings along the path down to that leaf. No stored seed then derives the forgotten leaf without inverting HMAC; every other leaf derives exactly the same key as before.
 - Cost: frontier size at most (punctures × depth). Measured: 1000 forgets out of 5000 records give 1774 seeds (55 KB); a puncture takes about 8 µs and a key derivation about 4 µs.
-- Each guardian punctures its own tree, deletes its share blob, and logs a signed ForgetStatement. The owner receives one receipt per guardian.
+- Each guardian punctures its own tree, deletes its share blob, and signs a ForgetStatement. A guardian with no log write access (remote guardians) returns the statement to the owner's device, which logs it. The owner receives one receipt per guardian.
 - A forget is **complete** only when all n guardians have punctured and all n witnesses have cosigned a checkpoint that contains every forget statement (section 7); until then it is **pending** (a guardian is missing) or **guardians_done** (witness cosignatures are missing). `confirmForget` finishes it later, and the owner's auditor warns about forgets that stay incomplete.
 - The promise is "the key no longer exists at honest guardians". Erasure of bits on disk cannot be proven, and an agent that read the record earlier may hold a copy; the log proves that it read.
 
-### 6.1 Replacing a guardian
+### 6.1 Owner commands to remote guardians
+
+A guardian server accepts writes only as `{req: {op, args, guardian, ts, nonce}, sig}`, signed by the owner key it was set up with. It refuses a command for another guardian key, one whose `ts` is more than 120 s off its clock, and a repeated nonce. Operations: `putShare` (the share arrives as `Seal(guardian_enc_pub, share_i, "mnemoward/v0.3/share:" + id + ":" + i)`), `grant`, `revoke`, `setPeers`, `forget` (returns the signed statement for the owner to log). `release` needs no owner signature: it needs a logged, witnessed request (section 5).
+
+### 6.2 Replacing a guardian
 
 A share cannot be taken back from a guardian that leaves: it may keep a copy. So replacing guardian i moves every live record to a new key. The owner reads each record through the log like any agent (a temporary grant, purpose "move guardian i to a new guardian", visible in the owner feed), stores it again under a new record id with a fresh key and fresh shares for the new set, and forgets the old id on the old set. Once two old guardians have punctured the old leaf, the leaving guardian's share opens nothing, whatever it kept. Peers are reset so that every guardian applies the others' forgets, and live grants are given again to all guardians. Nothing changes until every read succeeded. Reference: `cli.js guardians-setup` and `guardians-replace`.
 

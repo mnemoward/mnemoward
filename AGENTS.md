@@ -20,7 +20,7 @@ Spec: `SPEC.md`. Site: https://mnemoward.org. Live dev log: https://mnemoward.or
 ## Commands
 
 ```
-node demo.js            # 15 protocol scenarios, exit 0 when all behave as expected
+node demo.js            # 16 protocol scenarios, exit 0 when all behave as expected
 node test.js            # Merkle proofs
 node test_keytree.js    # key tree
 node test_c2sp.js       # C2SP formats, RFC 6962 vectors
