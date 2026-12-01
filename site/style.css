@@ -1,23 +1,23 @@
-/* One column, set like a paper: serif text, mono for anything the machine says. */
+/* Spec page, same paper and ink as the home page (Tufte palette, Newsreader). */
 :root {
-  --bg: #fbfbf9;
-  --fg: #1b1d1f;
-  --muted: #5d6166;
-  --rule: #e2e2dc;
-  --code-bg: #f1f1ec;
-  --link: #1f4fa8;
-  --mark: #a8321f;
-  --serif: "Source Serif 4", Georgia, "Times New Roman", serif;
+  --bg: #fffff8;
+  --fg: #111111;
+  --muted: #5c5c55;
+  --rule: #dcdacf;
+  --code-bg: #f7f6ee;
+  --link: #111111;
+  --mark: #a8201a;
+  --serif: "Newsreader", "Iowan Old Style", Palatino, Georgia, serif;
   --mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #141517; --fg: #e3e3df; --muted: #9a9da2; --rule: #2a2c30; --code-bg: #1c1e21; --link: #8fb0f0; --mark: #e38b74;
+    --bg: #151513; --fg: #e6e4dc; --muted: #a3a197; --rule: #2e2d28; --code-bg: #1c1b18; --link: #e6e4dc; --mark: #e2675c;
     color-scheme: dark;
   }
 }
 :root[data-theme="dark"] {
-  --bg: #141517; --fg: #e3e3df; --muted: #9a9da2; --rule: #2a2c30; --code-bg: #1c1e21; --link: #8fb0f0; --mark: #e38b74;
+  --bg: #151513; --fg: #e6e4dc; --muted: #a3a197; --rule: #2e2d28; --code-bg: #1c1b18; --link: #e6e4dc; --mark: #e2675c;
   color-scheme: dark;
 }
 
@@ -25,7 +25,8 @@
 html { -webkit-text-size-adjust: 100%; }
 body {
   margin: 0; background: var(--bg); color: var(--fg);
-  font: 18px/1.6 var(--serif); font-optical-sizing: auto;
+  font: 19px/1.55 var(--serif); font-optical-sizing: auto; font-kerning: normal;
+  font-variant-numeric: oldstyle-nums proportional-nums;
 }
 .wrap {
   max-width: 680px; margin: 0 auto;
@@ -33,7 +34,10 @@ body {
   padding-left: max(20px, env(safe-area-inset-left, 0px));
   padding-right: max(20px, env(safe-area-inset-right, 0px));
 }
-a { color: var(--link); text-underline-offset: 2px; text-decoration-thickness: 1px; }
+a { color: var(--link); text-decoration-color: var(--rule); text-underline-offset: 3px; text-decoration-thickness: 1px; }
+a:hover { text-decoration-color: var(--fg); }
+.doc p, .doc li { text-wrap: pretty; hyphens: auto; hanging-punctuation: first; }
+.doc table, .doc code, .doc pre { font-variant-numeric: lining-nums tabular-nums; }
 a:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
 
 nav {
