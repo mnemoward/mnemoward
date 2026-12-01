@@ -10,7 +10,7 @@ MNEMOWARD_GUARDIANS=http://127.0.0.1:7801,https://mnemoward.org/guardian/2,https
 node mcp/cli.js init
 ```
 
-`init` writes `vault/guardian-setup/guardianN.json` (mode 0600). Each file holds the owner's public key, the trust anchors (log key, witness keys, quorums) and the owner's audit key. Copy each file to its machine only, over SSH.
+`init` writes `vault/guardian-setup/guardianN.json` (mode 0600). Each file holds the owner's public key and the trust anchors (log key, witness keys, quorums). Since v0.3.1 it holds no owner audit key. Copy each file to its machine only, over SSH.
 
 ## Guardian machine
 
@@ -39,4 +39,4 @@ node mcp/cli.js guardians           # status of every guardian
 - It accepts shares, grants, revokes and forgets only with a fresh signature by the owner key.
 - It releases its share only for a request included under a witnessed checkpoint, after applying every forget its peers logged.
 - It reads the public log by itself and has no write token: the owner's device logs its forget statements.
-- It never sees a record. It does hold the owner's audit key, so it can read the owner's access history.
+- It never sees a record. It holds no owner audit key (since v0.3.1): it sees the requests it serves (agent, record IDs, purpose, time), not the owner's access history. Since v0.3.2 it checks with the agent's one-time secret that each audit copy is the request sealed to the owner.
