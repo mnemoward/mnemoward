@@ -97,3 +97,7 @@ The code, tests, models and documents were written with an AI assistant (Claude)
 ## License
 
 Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
+
+## Contact
+
+hello@mnemoward.org, or open an issue.
